@@ -9,7 +9,10 @@ type ProductRecord = {
   slug: string;
   brand: string;
   category: string;
+  subcategory: string | null;
+  sku: string | null;
   description: string | null;
+  shortDescription: string | null;
   price: number;
   oldPrice: number | null;
   rating: number;
@@ -20,6 +23,8 @@ type ProductRecord = {
   inStock: boolean;
   stockQuantity: number;
   featured: boolean;
+  popular: boolean;
+  tags: string[];
   specifications: unknown;
   createdAt: Date;
   updatedAt: Date;
@@ -71,6 +76,8 @@ export function toProductView(
 
   return {
     ...product,
+    subcategory: product.subcategory ?? undefined,
+    sku: product.sku ?? undefined,
     images,
     specifications: parseSpecifications(
       product.specifications

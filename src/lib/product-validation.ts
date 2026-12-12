@@ -152,6 +152,12 @@ export function validateProductInput(
   if (!slug) {
     return { success: false, error: "Product slug is required." };
   }
+  if (!/^[a-z0-9]+(?:-[a-z0-9]+)*$/.test(slug)) {
+    return {
+      success: false,
+      error: "Product slug must use lowercase letters, numbers and hyphens.",
+    };
+  }
   if (!brand) {
     return { success: false, error: "Brand is required." };
   }
@@ -161,6 +167,18 @@ export function validateProductInput(
   if (!image) {
     return { success: false, error: "Product image is required." };
   }
+  if (!isSafeProductImage(image)) {
+    return {
+      success: false,
+      error: "Product image must be a site path or HTTPS URL.",
+    };
+  }
+  if (images.some((galleryImage) => !isSafeProductImage(galleryImage))) {
+    return {
+      success: false,
+      error: "Product gallery images must be site paths or HTTPS URLs.",
+    };
+  }
 
   const price = parseNonNegativeInteger(body.price);
   if (price === null) {
@@ -168,6 +186,16 @@ export function validateProductInput(
       success: false,
       error: "Price must be a non-negative integer.",
     };
+  }
+
+  function isSafeProductImage(value: string): boolean {
+    const image = value.trim();
+    return (
+      (image.startsWith("/") &&
+        !image.startsWith("//") &&
+        !image.includes("\\")) ||
+      /^https:\/\//i.test(image)
+    );
   }
 
   const stockQuantity = parseNonNegativeInteger(

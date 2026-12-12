@@ -6,7 +6,7 @@ import {
   SiTiktok,
   SiWhatsapp,
 } from "@icons-pack/react-simple-icons";
-import { getStorefrontContent } from "@/lib/storefront-content";
+import { getStorefrontContent } from "@/lib/storefront-content-server";
 
 export async function Footer() {
   const content = await getStorefrontContent();

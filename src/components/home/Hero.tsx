@@ -8,7 +8,7 @@ import {
   Headset,
 } from "lucide-react";
 import { PointerSpotlight } from "@/components/animations/ScrollMotion";
-import { getStorefrontContent } from "@/lib/storefront-content";
+import { getStorefrontContent } from "@/lib/storefront-content-server";
 
 export async function Hero() {
   const content = await getStorefrontContent();

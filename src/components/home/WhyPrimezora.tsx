@@ -1,6 +1,6 @@
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
-import { getStorefrontContent } from "@/lib/storefront-content";
+import { getStorefrontContent } from "@/lib/storefront-content-server";
 
 export async function WhyPrimezora() {
   const content = await getStorefrontContent();

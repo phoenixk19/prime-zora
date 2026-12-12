@@ -1,4 +1,3 @@
-import { isCheckoutPaymentMethod, type CheckoutPaymentMethod } from "@/lib/payment";
 import { INPUT_LIMITS, exceedsTextLimit } from "@/lib/input-limits";
 
 const MAX_DATABASE_INT = INPUT_LIMITS.checkout.databaseInteger;
@@ -20,7 +19,6 @@ export type CheckoutInput = {
     quantity: number;
   }[];
   deliveryMethod: "delivery" | "pickup";
-  paymentMethod: CheckoutPaymentMethod;
 };
 
 export class OrderRequestError extends Error {
@@ -73,6 +71,11 @@ export function parseCheckoutInput(value: unknown): CheckoutInput {
   if (!isRecord(value.customer)) {
     throw new OrderRequestError("Customer information is required.");
   }
+  if ("paymentMethod" in value) {
+    throw new OrderRequestError(
+      "Payment methods are not available during checkout."
+    );
+  }
 
   const firstName = readText(
     value.customer.firstName,
@@ -106,11 +109,6 @@ export function parseCheckoutInput(value: unknown): CheckoutInput {
   const deliveryMethod = value.deliveryMethod;
   if (deliveryMethod !== "delivery" && deliveryMethod !== "pickup") {
     throw new OrderRequestError("Invalid delivery method.");
-  }
-
-  const paymentMethod = value.paymentMethod;
-  if (!isCheckoutPaymentMethod(paymentMethod)) {
-    throw new OrderRequestError("Invalid payment method.");
   }
 
   const address = readText(
@@ -203,6 +201,5 @@ export function parseCheckoutInput(value: unknown): CheckoutInput {
       quantity,
     })),
     deliveryMethod,
-    paymentMethod,
   };
 }

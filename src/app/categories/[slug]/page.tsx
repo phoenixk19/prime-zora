@@ -5,8 +5,8 @@ import {
   getCatalogCategories,
   normalizeCategorySlug,
 } from "@/lib/categories";
-import { getStorefrontContent } from "@/lib/storefront-content";
-import { DEMO_PRODUCTS_SEED } from "@/lib/demo-store";
+import { getPublicCatalog } from "@/lib/catalog-service";
+import { getStorefrontContent } from "@/lib/storefront-content-server";
 import { ProductCard } from "@/components/shop/ProductCard";
 
 export const dynamic = "force-dynamic";
@@ -18,9 +18,20 @@ export default async function CategoryPage({
 }) {
   const { slug } = await params;
   const normalizedSlug = normalizeCategorySlug(slug);
-  const [categories, content] = await Promise.all([
+  const [categories, content, catalog] = await Promise.all([
     getCatalogCategories(),
     getStorefrontContent(),
+    getPublicCatalog({
+      page: 1,
+      pageSize: 100,
+      search: "",
+      category: "",
+      brand: "",
+      featured: null,
+      inStock: null,
+      sort: "featured",
+      ids: [],
+    }),
   ]);
   const category = categories.find(
     (item) => normalizeCategorySlug(item.slug) === normalizedSlug
@@ -31,7 +42,7 @@ export default async function CategoryPage({
   }
   const copy = content.categoryPage;
 
-  const categoryProducts = DEMO_PRODUCTS_SEED.filter((product) =>
+  const categoryProducts = catalog.products.filter((product) =>
     category.productCategories.includes(
       normalizeCategorySlug(product.category)
     )

@@ -5,7 +5,7 @@ import {
   Cpu,
 } from "lucide-react";
 import { getCatalogCategories, normalizeCategorySlug } from "@/lib/categories";
-import { getStorefrontContent } from "@/lib/storefront-content";
+import { getStorefrontContent } from "@/lib/storefront-content-server";
 
 export async function ShopCategories() {
   const [categories, content] = await Promise.all([

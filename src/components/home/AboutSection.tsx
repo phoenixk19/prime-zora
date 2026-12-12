@@ -1,7 +1,7 @@
 import Link from "next/link";
 import { ArrowRight, Check, Compass, Sparkles } from "lucide-react";
 
-import { getStorefrontContent } from "@/lib/storefront-content";
+import { getStorefrontContent } from "@/lib/storefront-content-server";
 
 const featureIcons = [Compass, Sparkles, Check];
 

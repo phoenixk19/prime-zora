@@ -1,8 +1,8 @@
 import Link from "next/link";
 import { Search, X, ArrowLeft } from "lucide-react";
 
-import { getStorefrontContent } from "@/lib/storefront-content";
-import { DEMO_PRODUCTS_SEED } from "@/lib/demo-store";
+import { getStorefrontContent } from "@/lib/storefront-content-server";
+import { getPublicCatalog } from "@/lib/catalog-service";
 import { ProductCard } from "@/components/shop/ProductCard";
 import {
   ProductSearchInput,
@@ -199,19 +199,26 @@ export default async function SearchPage({
       ? params.q.trim()
       : "";
 
-  const content = await getStorefrontContent();
-  const productRecords = query
-    ? DEMO_PRODUCTS_SEED.filter((product) =>
-        `${product.name} ${product.brand} ${product.category} ${product.slug}`
-          .toLowerCase()
-          .includes(query.toLowerCase())
-      )
-    : [];
+  const [content, catalog] = await Promise.all([
+    getStorefrontContent(),
+    getPublicCatalog({
+      page: 1,
+      pageSize: 100,
+      search: query,
+      category: "",
+      brand: "",
+      featured: null,
+      inStock: null,
+      sort: "featured",
+      ids: [],
+    }),
+  ]);
+  const productRecords = query ? catalog.products : [];
   const popularSearches = Array.from(
     new Set(
       [
-        ...DEMO_PRODUCTS_SEED.map(({ category }) => category),
-        ...DEMO_PRODUCTS_SEED.map(({ brand }) => brand),
+        ...catalog.products.map(({ category }) => category),
+        ...catalog.products.map(({ brand }) => brand),
       ]
         .map((value) => value.trim())
         .filter(Boolean)
@@ -222,7 +229,7 @@ export default async function SearchPage({
     <SearchPageContent
       query={query}
       results={productRecords}
-      products={DEMO_PRODUCTS_SEED.map(
+      products={catalog.products.map(
         ({ id, name, slug, brand, category, price }) => ({
           id,
           name,

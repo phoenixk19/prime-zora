@@ -1,4 +1,4 @@
-import { getStorefrontContent } from "@/lib/storefront-content";
+import { getStorefrontContent } from "@/lib/storefront-content-server";
 import { DEMO_PRODUCTS_SEED } from "@/lib/demo-store";
 import FeaturedProductsTrack from "./FeaturedProductsTrack";
 

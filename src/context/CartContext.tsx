@@ -12,11 +12,11 @@ import {
 } from "react";
 
 import type { Product } from "@/types/product";
-import { DEMO_PRODUCTS_SEED } from "@/lib/demo-store";
 import {
   reconcileCartItems,
   type CartAvailability,
 } from "@/lib/cart-availability";
+import { apiRequest } from "@/lib/client-api";
 
 export type CartItem = {
   product: Product;
@@ -75,13 +75,21 @@ export function CartProvider({
     async (productIds: string[]): Promise<CartAvailability[] | null> => {
       if (productIds.length === 0) return [];
 
-      const byId = new Map(DEMO_PRODUCTS_SEED.map((product) => [product.id, product]));
-      return productIds.flatMap((id) => {
-        const product = byId.get(id);
-        return product
-          ? [{ id, inStock: product.inStock, stockQuantity: product.stockQuantity ?? 0, product }]
-          : [];
-      }) satisfies CartAvailability[];
+      const query = new URLSearchParams({ ids: productIds.join(",") });
+      try {
+        const result = await apiRequest<{ products: Product[] }>(
+          `/api/products?${query.toString()}`
+        );
+        return result.products.map((product) => ({
+          id: product.id,
+          inStock: product.inStock,
+          stockQuantity: product.stockQuantity ?? 0,
+          product,
+        }));
+      } catch (error) {
+        console.error("Failed to refresh cart availability:", error);
+        return null;
+      }
     },
     []
   );

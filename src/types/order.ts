@@ -4,6 +4,7 @@ import type { PaymentMethod } from "@/lib/payment";
 export type DeliveryMethod = "delivery" | "pickup";
 
 export type { PaymentMethod };
+export type OrderPaymentMethod = PaymentMethod | "none";
 
 export type OrderStatus =
   | "pending"
@@ -43,7 +44,7 @@ export type Order = {
   total: number;
 
   deliveryMethod: DeliveryMethod;
-  paymentMethod: PaymentMethod;
+  paymentMethod: OrderPaymentMethod;
 
   status: OrderStatus;
 

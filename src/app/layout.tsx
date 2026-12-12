@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { connection } from "next/server";
 import localFont from "next/font/local";
 import { Footer } from "@/components/layout/Footer";
 import { StorefrontChrome } from "@/components/layout/StorefrontChrome";
@@ -6,8 +7,11 @@ import { PointerTilt, ScrollMotion } from "@/components/animations/ScrollMotion"
 import { CartProvider } from "@/context/CartContext";
 import { WishlistProvider } from "@/context/WishlistContext";
 import { getCatalogCategories } from "@/lib/categories";
-import { getStorefrontContent } from "@/lib/storefront-content";
-import { DEMO_PRODUCTS_SEED } from "@/lib/demo-store";
+import { getPublicCatalog } from "@/lib/catalog-service";
+import {
+  getStorefrontAnnouncements,
+  getStorefrontContent,
+} from "@/lib/storefront-content-server";
 
 
 import "./globals.css";
@@ -31,6 +35,7 @@ const displayFont = localFont({
 });
 
 export async function generateMetadata(): Promise<Metadata> {
+  await connection();
   const content = await getStorefrontContent();
 
   return {
@@ -44,9 +49,22 @@ export default async function RootLayout({
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  const [categories, content] = await Promise.all([
+  await connection();
+  const [categories, content, catalog, announcements] = await Promise.all([
     getCatalogCategories(),
     getStorefrontContent(),
+    getPublicCatalog({
+      page: 1,
+      pageSize: 100,
+      search: "",
+      category: "",
+      brand: "",
+      featured: null,
+      inStock: null,
+      sort: "featured",
+      ids: [],
+    }),
+    getStorefrontAnnouncements(),
   ]);
 
   return (
@@ -69,7 +87,7 @@ export default async function RootLayout({
                     name,
                     slug,
                   }))}
-                  searchProducts={DEMO_PRODUCTS_SEED.map(
+                  searchProducts={catalog.products.map(
                     ({ id, name, slug, brand, category, price }) => ({
                       id,
                       name,
@@ -82,6 +100,7 @@ export default async function RootLayout({
                 />
               }
               footer={<Footer />}
+              announcements={announcements}
             >
               {children}
             </StorefrontChrome>

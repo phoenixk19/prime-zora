@@ -6,9 +6,7 @@ import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   ArrowRight,
-  Banknote,
   Check,
-  Landmark,
   MapPin,
   Package,
   ShieldCheck,
@@ -16,19 +14,43 @@ import {
   Truck,
   UserRound,
 } from "lucide-react";
-import { FormEvent, useState } from "react";
+import { FormEvent, useRef, useState } from "react";
 
 import { useCart } from "@/context/CartContext";
 import { DELIVERY_FEE } from "@/lib/payment";
 import { DEMO_STATE, DEMO_STORAGE_KEY } from "@/lib/demo-store";
+import { apiRequest, ClientApiError } from "@/lib/client-api";
+import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
+import {
+  createWhatsAppOrderMessage,
+  getWhatsAppOrderUrl,
+} from "@/lib/whatsapp-order";
 
 import type {
   CustomerDetails,
   DeliveryMethod,
-  PaymentMethod,
 } from "@/types/order";
 
 type FormData = CustomerDetails;
+
+type CreatedOrderResponse = {
+  order: {
+    id: string;
+    orderNumber: string;
+    total: number;
+    status: string;
+    paymentMethod: "none";
+    paymentStatus: string;
+    paymentReference: string | null;
+    receiptExpiresAt: string | null;
+    bankTransfer: {
+      bankName: string;
+      accountName: string;
+      accountNumber: string;
+      branch: string;
+    } | null;
+  };
+};
 
 const initialFormData: FormData = {
   firstName: "",
@@ -53,9 +75,6 @@ export default function CheckoutPage() {
   const [deliveryMethod, setDeliveryMethod] =
     useState<DeliveryMethod>("delivery");
 
-  const [paymentMethod, setPaymentMethod] =
-    useState<PaymentMethod>("cod");
-
   const [formData, setFormData] =
     useState<FormData>(initialFormData);
 
@@ -64,6 +83,9 @@ export default function CheckoutPage() {
 
   const [isSubmitting, setIsSubmitting] =
     useState(false);
+  const idempotencyRef = useRef<{ fingerprint: string; key: string } | null>(
+    null
+  );
 
   const deliveryFee =
     deliveryMethod === "delivery"
@@ -131,9 +153,114 @@ export default function CheckoutPage() {
       return;
     }
 
+    let whatsappWindow: Window | null = window.open("about:blank", "_blank");
+    if (whatsappWindow) whatsappWindow.opener = null;
+
     try {
       setIsSubmitting(true);
       const customerName = `${formData.firstName.trim()} ${formData.lastName.trim()}`.trim();
+      const requestBody = {
+        customer: {
+          ...formData,
+          firstName: formData.firstName.trim(),
+          lastName: formData.lastName.trim(),
+          phone: formData.phone.trim(),
+          email: formData.email.trim(),
+        },
+        items: items.map(({ product, quantity }) => ({
+          productId: product.id,
+          quantity,
+        })),
+        deliveryMethod,
+      };
+      const fingerprint = JSON.stringify(requestBody);
+      if (idempotencyRef.current?.fingerprint !== fingerprint) {
+        idempotencyRef.current = {
+          fingerprint,
+          key: window.crypto.randomUUID(),
+        };
+      }
+
+      try {
+        const headers: Record<string, string> = {
+          "idempotency-key": idempotencyRef.current.key,
+        };
+        if (
+          process.env.NEXT_PUBLIC_SUPABASE_URL &&
+          process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+        ) {
+          try {
+            const { data, error: sessionError } =
+              await getSupabaseBrowserClient().auth.getSession();
+            if (sessionError) throw sessionError;
+            if (data.session?.access_token) {
+              headers.Authorization = `Bearer ${data.session.access_token}`;
+            }
+          } catch (sessionError) {
+            console.error(
+              "Could not attach the customer session to checkout:",
+              sessionError
+            );
+          }
+        }
+        const { order } = await apiRequest<CreatedOrderResponse>(
+          "/api/orders",
+          {
+            method: "POST",
+            headers,
+            body: JSON.stringify(requestBody),
+          }
+        );
+        const whatsappMessage = createWhatsAppOrderMessage({
+          orderNumber: order.orderNumber,
+          customerName,
+          customerPhone: formData.phone.trim(),
+          deliveryAddress:
+            deliveryMethod === "delivery"
+              ? [
+                  formData.address.trim(),
+                  formData.city.trim(),
+                  formData.district.trim(),
+                  formData.postalCode.trim(),
+                ]
+                  .filter(Boolean)
+                  .join(", ")
+              : null,
+          items: items.map(({ product, quantity }) => ({
+            name: product.name,
+            quantity,
+          })),
+          total: order.total,
+          deliveryMethod,
+        });
+        try {
+          window.sessionStorage.setItem(
+            `primezora-order-confirmation:${order.orderNumber}`,
+            JSON.stringify({ ...order, whatsappMessage })
+          );
+        } catch (storageError) {
+          console.error("Could not save order confirmation details:", storageError);
+        }
+        if (whatsappWindow && !whatsappWindow.closed) {
+          whatsappWindow.location.href = getWhatsAppOrderUrl(whatsappMessage);
+        }
+        idempotencyRef.current = null;
+        clearCart();
+        router.push(
+          `/order-success?order=${encodeURIComponent(order.orderNumber)}&live=1`
+        );
+        return;
+      } catch (requestError) {
+        if (
+          !(requestError instanceof ClientApiError) ||
+          requestError.code !== "BACKEND_DEMO_MODE"
+        ) {
+          throw requestError;
+        }
+        whatsappWindow?.close();
+        whatsappWindow = null;
+      }
+
       const orderNumber = `PZ-${Date.now().toString().slice(-8)}`;
       const order = {
         id: `demo-order-${Date.now()}`,
@@ -141,12 +268,7 @@ export default function CheckoutPage() {
         customerName,
         customerEmail: formData.email.trim() || "demo@example.test",
         total,
-        paymentMethod:
-          paymentMethod === "cod"
-            ? "Cash on Delivery"
-            : paymentMethod === "bank"
-              ? "Bank Transfer"
-              : "Card",
+        paymentMethod: "No payment selected",
         paymentStatus: "PENDING",
         status: "PENDING",
         createdAt: new Date().toISOString(),
@@ -167,11 +289,13 @@ export default function CheckoutPage() {
       );
 
       clearCart();
+      idempotencyRef.current = null;
 
       router.push(
         `/order-success?order=${encodeURIComponent(orderNumber)}`
       );
     } catch (error) {
+      whatsappWindow?.close();
       console.error(
         "Failed to create order:",
         error
@@ -240,7 +364,7 @@ export default function CheckoutPage() {
           <div className="max-w-lg">
             <p className="flex items-center gap-2 font-display text-[9px] font-bold uppercase tracking-[0.24em] text-orange-400">
               <span className="h-px w-6 bg-orange-500" />
-              Secure checkout
+              Place your order
             </p>
             <h1 className="mt-3 font-display text-3xl font-black uppercase leading-[0.98] tracking-tight text-white sm:text-5xl">
               Complete your
@@ -248,8 +372,8 @@ export default function CheckoutPage() {
               <span className="text-orange-500">order.</span>
             </h1>
             <p className="mt-3 max-w-sm text-[11px] leading-5 text-white/70 sm:text-xs">
-              Enter your details and choose how you would like to receive your
-              order.
+              Enter your details and choose delivery or pickup. WhatsApp will
+              open with your order details after you place the order.
             </p>
             <Link
               href="/cart"
@@ -268,7 +392,7 @@ export default function CheckoutPage() {
             <span className="flex h-7 w-7 items-center justify-center rounded-full border border-white/20 text-white/55">
               2
             </span>
-            <span>Payment</span>
+            <span>Confirm</span>
           </div>
         </div>
         <div className="absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-orange-500 to-transparent" />
@@ -526,64 +650,6 @@ export default function CheckoutPage() {
               </section>
             )}
 
-            {/* Payment */}
-            <section className="rounded-xl border border-white/[0.1] bg-white/[0.02]">
-              <div className="border-b border-white/[0.08] p-4 sm:p-5">
-                <div className="flex items-center gap-3">
-                  <div className="flex h-9 w-9 items-center justify-center rounded-lg border border-orange-500/20 bg-orange-500/[0.06] text-orange-500">
-                    <Banknote size={16} />
-                  </div>
-
-                  <div>
-                    <p className="font-display text-[9px] uppercase tracking-[0.2em] text-orange-400">
-                      Step 03
-                    </p>
-
-                    <h2 className="mt-1 font-display text-sm font-bold uppercase">
-                      Payment Method
-                    </h2>
-                  </div>
-                </div>
-              </div>
-
-              <div className="grid gap-3 p-4 sm:grid-cols-2 sm:p-5">
-                <PaymentOption
-                  selected={
-                    paymentMethod ===
-                    "cod"
-                  }
-                  onClick={() =>
-                    setPaymentMethod(
-                      "cod"
-                    )
-                  }
-                  icon={
-                    <Banknote size={17} />
-                  }
-                  title="Cash on Delivery"
-                  description="Pay when your order arrives."
-                />
-
-                <PaymentOption
-                  selected={
-                    paymentMethod ===
-                    "bank"
-                  }
-                  onClick={() =>
-                    setPaymentMethod(
-                      "bank"
-                    )
-                  }
-                  icon={
-                    <Landmark size={17} />
-                  }
-                  title="Bank Transfer"
-                  description="Transfer to our bank account and use the unique payment reference shown after checkout."
-                />
-
-              </div>
-            </section>
-
             {/* Error */}
             {error ? (
               <div className="rounded-lg border border-red-500/20 bg-red-500/[0.06] px-5 py-4 text-xs leading-6 text-red-300">
@@ -814,61 +880,6 @@ function DeliveryOption({
         }`}
       >
         {price}
-      </p>
-    </button>
-  );
-}
-
-/* ----------------------------- */
-/* Payment Option */
-/* ----------------------------- */
-
-function PaymentOption({
-  selected,
-  onClick,
-  icon,
-  title,
-  description,
-}: {
-  selected: boolean;
-  onClick: () => void;
-  icon: React.ReactNode;
-  title: string;
-  description: string;
-}) {
-  return (
-    <button
-      type="button"
-      aria-pressed={selected}
-      onClick={onClick}
-      className={`relative rounded-lg border p-4 text-left transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-orange-500/60 ${
-        selected
-          ? "border-orange-500/50 bg-orange-500/[0.07]"
-          : "border-white/[0.1] bg-white/[0.02] hover:border-orange-500/30"
-      }`}
-    >
-      {selected && (
-        <div className="absolute right-3 top-3 flex h-5 w-5 items-center justify-center rounded-full bg-orange-500 text-black">
-          <Check size={11} />
-        </div>
-      )}
-
-      <div
-        className={`flex h-9 w-9 items-center justify-center rounded-lg border ${
-          selected
-            ? "border-orange-500/30 bg-orange-500/10 text-orange-400"
-            : "border-white/10 text-white/40"
-        }`}
-      >
-        {icon}
-      </div>
-
-      <p className="mt-4 text-xs font-bold text-white/80">
-        {title}
-      </p>
-
-      <p className="mt-2 text-[10px] leading-5 text-white/35">
-        {description}
       </p>
     </button>
   );

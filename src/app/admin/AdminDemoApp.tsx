@@ -2,7 +2,7 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useMemo, useState, type FormEvent } from "react";
 import {
   ArrowUpRight,
@@ -31,6 +31,9 @@ import {
   type DemoState,
 } from "@/lib/demo-store";
 import type { Product } from "@/types/product";
+import { apiRequest, ClientApiError } from "@/lib/client-api";
+import PaymentReviewQueue from "@/components/admin/PaymentReviewQueue";
+import { validateStorefrontContent } from "@/lib/storefront-content";
 
 const navigation = [
   { title: "Dashboard", href: "/admin", icon: LayoutDashboard, key: "dashboard" },
@@ -51,6 +54,21 @@ const money = (amount: number) =>
     maximumFractionDigits: 0,
   }).format(amount);
 
+function getOrderPaymentLabel(paymentMethod: string): string {
+  switch (paymentMethod.toLowerCase()) {
+    case "none":
+      return "To be arranged on WhatsApp";
+    case "cod":
+      return "Cash on Delivery";
+    case "bank":
+      return "Bank Transfer";
+    case "card":
+      return "Card (legacy)";
+    default:
+      return paymentMethod;
+  }
+}
+
 function isDemoState(value: unknown): value is DemoState {
   if (!value || typeof value !== "object") return false;
   const state = value as Partial<DemoState>;
@@ -67,8 +85,17 @@ function isDemoState(value: unknown): value is DemoState {
 
 export default function AdminDemoApp() {
   const pathname = usePathname();
+  const router = useRouter();
   const [state, setState] = useState<DemoState>(DEMO_STATE);
   const [loaded, setLoaded] = useState(false);
+  const [backendMode, setBackendMode] = useState<
+    "checking" | "demo" | "live" | "error"
+  >("checking");
+  const [authenticated, setAuthenticated] = useState(false);
+  const [adminEmail, setAdminEmail] = useState("");
+  const [loginEmail, setLoginEmail] = useState("");
+  const [loginPassword, setLoginPassword] = useState("");
+  const [authLoading, setAuthLoading] = useState(false);
   const [query, setQuery] = useState("");
   const [notice, setNotice] = useState("");
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -85,6 +112,51 @@ export default function AdminDemoApp() {
   const [contentDraft, setContentDraft] = useState("");
 
   useEffect(() => {
+    let active = true;
+    void apiRequest<{ mode: "demo" | "live" }>("/api/backend-mode", {
+      cache: "no-store",
+    })
+      .then(async ({ mode }) => {
+        if (!active) return;
+        setBackendMode(mode);
+        if (mode === "demo") return;
+        try {
+          const session = await apiRequest<{
+            authenticated: boolean;
+            email: string;
+          }>("/api/auth/admin/session", { cache: "no-store" });
+          if (active) {
+            setAdminEmail(session.email);
+            setAuthenticated(true);
+          }
+        } catch (error) {
+          if (active && error instanceof ClientApiError && error.status === 401) {
+            setAuthenticated(false);
+          } else if (active) {
+            setNotice(
+              error instanceof Error
+                ? error.message
+                : "Could not verify the admin session."
+            );
+          }
+        }
+      })
+      .catch((error: unknown) => {
+        if (!active) return;
+        setBackendMode("error");
+        setNotice(
+          error instanceof Error
+            ? error.message
+            : "Could not determine backend mode."
+        );
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (backendMode !== "demo") return;
     try {
       const saved = window.localStorage.getItem(DEMO_STORAGE_KEY);
       if (saved) {
@@ -110,10 +182,10 @@ export default function AdminDemoApp() {
       console.error("Could not load saved admin data:", error);
     }
     setLoaded(true);
-  }, []);
+  }, [backendMode]);
 
   useEffect(() => {
-    if (!loaded) return;
+    if (!loaded || backendMode !== "demo") return;
     try {
       window.localStorage.setItem(DEMO_STORAGE_KEY, JSON.stringify(state));
     } catch (error) {
@@ -121,12 +193,135 @@ export default function AdminDemoApp() {
       // eslint-disable-next-line react-hooks/set-state-in-effect -- Surface storage errors in the admin UI.
       setNotice("Browser storage is unavailable; changes could not be saved.");
     }
-  }, [loaded, state]);
+  }, [backendMode, loaded, state]);
+
+  useEffect(() => {
+    if (backendMode !== "live" || !authenticated) return;
+    let active = true;
+    const query = "page=1&pageSize=100";
+    void Promise.all([
+      apiRequest<{ products: Product[] }>(`/api/admin/products?${query}`),
+      apiRequest<{ categories: DemoCategory[] }>("/api/admin/categories"),
+      apiRequest<{ orders: DemoState["orders"] }>(
+        `/api/admin/orders?${query}`
+      ),
+      apiRequest<{
+        customers: Array<{
+          id: string;
+          name: string;
+          email: string;
+          phone: string | null;
+          city: string | null;
+          orderCount: number;
+        }>;
+      }>("/api/admin/customers?page=1&pageSize=50"),
+      apiRequest<{ content: DemoState["content"] }>(
+        "/api/admin/storefront-content"
+      ),
+      apiRequest<{ announcements: string[] }>("/api/admin/announcements"),
+    ])
+      .then(([
+        productsResponse,
+        categoriesResponse,
+        ordersResponse,
+        customersResponse,
+        contentResponse,
+        announcementsResponse,
+      ]) => {
+        if (!active) return;
+        setState((current) => ({
+          ...current,
+          products: productsResponse.products,
+          categories: categoriesResponse.categories.map((category) => ({
+            ...category,
+            description: category.description ?? "",
+            image: category.image ?? "",
+          })),
+          orders: ordersResponse.orders.map((order) => ({
+            ...order,
+            createdAt: String(order.createdAt),
+          })),
+          customers: customersResponse.customers.map((customer) => ({
+            ...customer,
+            phone: customer.phone ?? "",
+            city: customer.city ?? "",
+          })),
+          content: contentResponse.content,
+          notifications: announcementsResponse.announcements,
+        }));
+        setLoaded(true);
+      })
+      .catch((error: unknown) => {
+        if (active) {
+          setNotice(
+            error instanceof Error
+              ? error.message
+              : "Could not load live admin data."
+          );
+        }
+      });
+    return () => {
+      active = false;
+    };
+  }, [authenticated, backendMode]);
+
+  useEffect(() => {
+    if (backendMode !== "live" || !authenticated) return;
+    let active = true;
+    let refreshing = false;
+    const refreshOrders = async () => {
+      if (refreshing || document.visibilityState === "hidden") return;
+      refreshing = true;
+      try {
+        const response = await apiRequest<{ orders: DemoState["orders"] }>(
+          "/api/admin/orders?page=1&pageSize=100",
+          { cache: "no-store" }
+        );
+        if (active) {
+          setState((current) => ({
+            ...current,
+            orders: response.orders.map((order) => ({
+              ...order,
+              createdAt: String(order.createdAt),
+            })),
+          }));
+        }
+      } catch (error) {
+        if (active) {
+          setNotice(
+            error instanceof Error
+              ? error.message
+              : "Could not refresh recent orders."
+          );
+        }
+      } finally {
+        refreshing = false;
+      }
+    };
+    const interval = window.setInterval(() => {
+      void refreshOrders();
+    }, 30_000);
+    const handleFocus = () => {
+      void refreshOrders();
+    };
+    window.addEventListener("focus", handleFocus);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+      window.removeEventListener("focus", handleFocus);
+    };
+  }, [authenticated, backendMode]);
 
   useEffect(() => {
     // eslint-disable-next-line react-hooks/set-state-in-effect -- Keep the editor draft aligned with restored content.
     setContentDraft(JSON.stringify(state.content, null, 2));
   }, [state.content]);
+
+  useEffect(() => {
+    if (backendMode === "live" && authenticated && pathname === "/admin/login") {
+      router.replace("/admin");
+    }
+  }, [authenticated, backendMode, pathname, router]);
 
   const section = pathname.includes("/admin/orders")
     ? "orders"
@@ -169,7 +364,7 @@ export default function AdminDemoApp() {
       .includes(query.toLowerCase())
   );
 
-  const addProduct = (event: FormEvent<HTMLFormElement>) => {
+  const addProduct = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const price = Number(productForm.price);
     const stockQuantity = Number(productForm.stockQuantity);
@@ -177,29 +372,114 @@ export default function AdminDemoApp() {
       setNotice("Enter a product name and a valid price.");
       return;
     }
-    const product: Product = {
-      id: `demo-product-${Date.now()}`,
+    const slug = productForm.name.trim().toLowerCase()
+      .replace(/[^a-z0-9]+/g, "-")
+      .replace(/(^-|-$)/g, "");
+    const input = {
       name: productForm.name.trim(),
-      slug: productForm.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, ""),
+      slug,
       brand: productForm.brand.trim() || "Unbranded",
       category: productForm.category,
       description: productForm.description.trim(),
       price,
+      oldPrice: null,
       rating: 0,
       reviews: 0,
-      image: productForm.image,
-      images: [productForm.image],
+      image: productForm.image.trim(),
+      images: [productForm.image.trim()],
+      badge: null,
       inStock: stockQuantity > 0,
       stockQuantity,
       featured: false,
+    };
+    if (backendMode === "live") {
+      try {
+        const { product } = await apiRequest<{ product: Product }>(
+          "/api/admin/products",
+          { method: "POST", body: JSON.stringify(input) }
+        );
+        setState((current) => ({
+          ...current,
+          products: [product, ...current.products],
+        }));
+        setProductForm({ name: "", brand: "", category: state.categories[0]?.name ?? "", price: "", stockQuantity: "10", image: "/products/ryzen.jfif", description: "" });
+        setNotice("Product added.");
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : "Product could not be saved.");
+      }
+      return;
+    }
+
+    const product: Product = {
+      id: `demo-product-${Date.now()}`,
+      ...input,
     };
     setState((current) => ({ ...current, products: [product, ...current.products] }));
     setProductForm({ name: "", brand: "", category: "PC Components", price: "", stockQuantity: "10", image: "/products/ryzen.jfif", description: "" });
     setNotice("Product added.");
   };
 
-  const updateStock = (productId: string, value: string) => {
+  const updateProduct = async (updated: Product) => {
+    if (backendMode === "live") {
+      try {
+        const { product } = await apiRequest<{ product: Product }>(
+          `/api/admin/products/${encodeURIComponent(updated.id)}`,
+          {
+            method: "PATCH",
+            body: JSON.stringify({
+              name: updated.name,
+              price: updated.price,
+              stockQuantity: updated.stockQuantity,
+              inStock: updated.inStock,
+            }),
+          }
+        );
+        setState((current) => ({
+          ...current,
+          products: current.products.map((item) =>
+            item.id === product.id ? product : item
+          ),
+        }));
+        setNotice("Product updated.");
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : "Product could not be updated.");
+      }
+      return;
+    }
+    setState((current) => ({
+      ...current,
+      products: current.products.map((product) =>
+        product.id === updated.id ? updated : product
+      ),
+    }));
+    setNotice("Product updated.");
+  };
+
+  const updateStock = async (productId: string, value: string) => {
     const stockQuantity = Math.max(0, Number(value) || 0);
+    if (backendMode === "live") {
+      try {
+        const { product } = await apiRequest<{ product: Product }>(
+          `/api/admin/products/${encodeURIComponent(productId)}`,
+          {
+            method: "PATCH",
+            body: JSON.stringify({
+              stockQuantity,
+              inStock: stockQuantity > 0,
+            }),
+          }
+        );
+        setState((current) => ({
+          ...current,
+          products: current.products.map((item) =>
+            item.id === product.id ? product : item
+          ),
+        }));
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : "Stock could not be updated.");
+      }
+      return;
+    }
     setState((current) => ({
       ...current,
       products: current.products.map((product) =>
@@ -210,7 +490,29 @@ export default function AdminDemoApp() {
     }));
   };
 
-  const updateOrder = (orderId: string, status: string) => {
+  const updateOrder = async (orderId: string, status: string) => {
+    if (backendMode === "live") {
+      try {
+        const { order } = await apiRequest<{
+          order: DemoState["orders"][number];
+        }>(`/api/admin/orders/${encodeURIComponent(orderId)}`, {
+          method: "PATCH",
+          body: JSON.stringify({ status }),
+        });
+        setState((current) => ({
+          ...current,
+          orders: current.orders.map((item) =>
+            item.id === order.id
+              ? { ...item, status: order.status }
+              : item
+          ),
+        }));
+        setNotice("Order status updated.");
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : "Order status could not be updated.");
+      }
+      return;
+    }
     setState((current) => ({
       ...current,
       orders: current.orders.map((order) =>
@@ -219,11 +521,98 @@ export default function AdminDemoApp() {
     }));
   };
 
-  const addCategory = (event: FormEvent<HTMLFormElement>) => {
+  const updateCategory = async (
+    category: DemoCategory,
+    patch: Partial<DemoCategory>
+  ) => {
+    if (backendMode === "live") {
+      try {
+        const { category: updated } = await apiRequest<{
+          category: DemoCategory;
+        }>(`/api/admin/categories/${encodeURIComponent(category.id)}`, {
+          method: "PATCH",
+          body: JSON.stringify(patch),
+        });
+        setState((current) => ({
+          ...current,
+          categories: current.categories.map((item) =>
+            item.id === category.id ? { ...item, ...updated } : item
+          ),
+        }));
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : "Category could not be updated.");
+      }
+      return;
+    }
+    setState((current) => ({
+      ...current,
+      categories: current.categories.map((item) =>
+        item.id === category.id ? { ...item, ...patch } : item
+      ),
+    }));
+  };
+
+  const archiveCategory = async (category: DemoCategory) => {
+    if (backendMode === "live") {
+      try {
+        const { category: updated } = await apiRequest<{
+          category: DemoCategory;
+        }>(`/api/admin/categories/${encodeURIComponent(category.id)}`, {
+          method: "DELETE",
+        });
+        setState((current) => ({
+          ...current,
+          categories: current.categories.map((item) =>
+            item.id === category.id ? { ...item, ...updated } : item
+          ),
+        }));
+        setNotice("Category hidden from the storefront.");
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : "Category could not be archived.");
+      }
+      return;
+    }
+    setState((current) => ({
+      ...current,
+      categories: current.categories.filter((item) => item.id !== category.id),
+    }));
+  };
+
+  const addCategory = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const name = categoryForm.name.trim();
     if (!name) return;
     const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/(^-|-$)/g, "");
+    if (backendMode === "live") {
+      try {
+        const { category } = await apiRequest<{ category: DemoCategory }>(
+          "/api/admin/categories",
+          {
+            method: "POST",
+            body: JSON.stringify({
+              name,
+              slug,
+              description: categoryForm.description.trim(),
+              image: null,
+              isActive: true,
+            }),
+          }
+        );
+        setState((current) => ({
+          ...current,
+          categories: [...current.categories, {
+            ...category,
+            description: category.description ?? "",
+            image: category.image ?? "",
+          }],
+        }));
+        setCategoryForm({ name: "", description: "" });
+        setNotice("Category added.");
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : "Category could not be saved.");
+      }
+      return;
+    }
     const category: DemoCategory = {
       id: `demo-category-${Date.now()}`,
       name,
@@ -235,6 +624,103 @@ export default function AdminDemoApp() {
     setState((current) => ({ ...current, categories: [...current.categories, category] }));
     setCategoryForm({ name: "", description: "" });
     setNotice("Category added.");
+  };
+
+  const login = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setAuthLoading(true);
+    setNotice("");
+    try {
+      await apiRequest<{ authenticated: boolean }>("/api/auth/admin/login", {
+        method: "POST",
+        body: JSON.stringify({ email: loginEmail, password: loginPassword }),
+      });
+      const session = await apiRequest<{
+        authenticated: boolean;
+        email: string;
+      }>("/api/auth/admin/session", { cache: "no-store" });
+      setAdminEmail(session.email);
+      setAuthenticated(true);
+      setLoginPassword("");
+      router.replace("/admin");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Admin sign-in failed.");
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const logout = async () => {
+    try {
+      await apiRequest<{ authenticated: boolean }>("/api/auth/admin/logout", {
+        method: "POST",
+      });
+      setAuthenticated(false);
+      setAdminEmail("");
+      router.replace("/admin/login");
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : "Could not sign out.");
+    }
+  };
+
+  const saveAnnouncements = async (announcements: string[]): Promise<boolean> => {
+    if (backendMode === "live") {
+      try {
+        const result = await apiRequest<{ announcements: string[] }>(
+          "/api/admin/announcements",
+          {
+            method: "PUT",
+            body: JSON.stringify({ announcements }),
+          }
+        );
+        setState((current) => ({
+          ...current,
+          notifications: result.announcements,
+        }));
+        setNotice("Announcements updated.");
+        return true;
+      } catch (error) {
+        setNotice(error instanceof Error ? error.message : "Announcement could not be saved.");
+        return false;
+      }
+    }
+    setState((current) => ({ ...current, notifications: announcements }));
+    return true;
+  };
+
+  const addAnnouncement = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    const form = event.currentTarget;
+    const input = new FormData(form).get("message");
+    if (typeof input !== "string" || !input.trim()) return;
+    if (await saveAnnouncements([input.trim(), ...state.notifications])) {
+      form.reset();
+    }
+  };
+
+  const saveContent = async () => {
+    try {
+      const content: unknown = JSON.parse(contentDraft);
+      if (!validateStorefrontContent(content)) {
+        throw new Error("Storefront content has an invalid shape or unsafe URL.");
+      }
+      if (backendMode === "live") {
+        const result = await apiRequest<{ content: DemoState["content"] }>(
+          "/api/admin/storefront-content",
+          { method: "PUT", body: JSON.stringify(content) }
+        );
+        setState((current) => ({ ...current, content: result.content }));
+      } else {
+        setState((current) => ({ ...current, content }));
+      }
+      setNotice("Storefront content saved.");
+    } catch (error) {
+      setNotice(
+        error instanceof Error
+          ? `Content was not saved: ${error.message}`
+          : "Content was not saved."
+      );
+    }
   };
 
   const pageTitle = navigation.find((item) => item.key === section)?.title ?? "Dashboard";
@@ -296,6 +782,78 @@ export default function AdminDemoApp() {
     content: "Update the content displayed across your storefront.",
   };
 
+  if (backendMode === "checking" || (backendMode === "demo" && !loaded)) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#090909] px-4 text-sm text-white/60">
+        Loading store management…
+      </main>
+    );
+  }
+
+  if (backendMode === "error") {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#090909] px-4 text-sm text-rose-300">
+        {notice || "The backend mode could not be verified."}
+      </main>
+    );
+  }
+
+  if (backendMode === "live" && (!authenticated || pathname === "/admin/login")) {
+    return (
+      <main className="flex min-h-screen items-center justify-center bg-[#090909] px-4 text-white">
+        <form
+          onSubmit={login}
+          className="w-full max-w-sm space-y-4 rounded-xl border border-white/10 bg-[#101010] p-6"
+        >
+          <div>
+            <p className="text-[9px] uppercase tracking-[0.2em] text-orange-400">Primezora</p>
+            <h1 className="mt-2 text-xl font-semibold">Admin sign in</h1>
+          </div>
+          {notice && <p role="alert" className="text-xs text-rose-300">{notice}</p>}
+          <Field label="Email">
+            <input
+              required
+              type="email"
+              autoComplete="username"
+              value={loginEmail}
+              onChange={(event) => setLoginEmail(event.target.value)}
+            />
+          </Field>
+          <Field label="Password">
+            <input
+              required
+              type="password"
+              autoComplete="current-password"
+              value={loginPassword}
+              onChange={(event) => setLoginPassword(event.target.value)}
+            />
+          </Field>
+          <button
+            disabled={authLoading}
+            className="w-full rounded-lg bg-orange-500 px-4 py-2.5 text-xs font-semibold text-black disabled:opacity-60"
+          >
+            {authLoading ? "Signing in…" : "Sign in"}
+          </button>
+        </form>
+      </main>
+    );
+  }
+
+  if (backendMode === "live" && !loaded) {
+    return (
+      <main className="flex min-h-screen flex-col items-center justify-center gap-3 bg-[#090909] px-4 text-sm text-white/60">
+        {notice ? <p role="alert" className="text-rose-300">{notice}</p> : "Loading live store data…"}
+        <button
+          type="button"
+          onClick={() => window.location.reload()}
+          className="rounded border border-white/15 px-3 py-2 text-xs text-white/70"
+        >
+          Retry
+        </button>
+      </main>
+    );
+  }
+
   return (
     <main className="min-h-screen bg-[#090909] text-white/90 [&_button]:!font-sans [&_h1]:!font-sans [&_h2]:!font-sans [&_h3]:!font-sans">
       <div className="min-h-screen md:grid md:grid-cols-[224px_minmax(0,1fr)] xl:grid-cols-[248px_minmax(0,1fr)]">
@@ -337,14 +895,14 @@ export default function AdminDemoApp() {
             </nav>
           </div>
           <div className="mt-auto border-t border-white/[0.07] p-4">
-            <div className="mt-3 flex items-center gap-3 rounded-xl border border-white/[0.07] bg-white/[0.025] p-3">
+            <button type="button" onClick={backendMode === "live" ? logout : undefined} className="mt-3 flex w-full items-center gap-3 rounded-xl border border-white/[0.07] bg-white/[0.025] p-3 text-left">
               <span className="flex h-8 w-8 items-center justify-center rounded-full bg-gradient-to-br from-orange-300 to-orange-600 text-[10px] font-bold text-black">PZ</span>
               <span className="min-w-0 flex-1">
-                <span className="block truncate text-[11px] font-medium text-white/85">Primezora Admin</span>
-                <span className="mt-0.5 block text-[9px] text-white/35">Store owner</span>
+                <span className="block truncate text-[11px] font-medium text-white/85">{backendMode === "live" ? adminEmail : "Primezora Admin"}</span>
+                <span className="mt-0.5 block text-[9px] text-white/35">{backendMode === "live" ? "Sign out" : "Store owner"}</span>
               </span>
-              <ChevronDown size={13} className="text-white/35" />
-            </div>
+              {backendMode === "demo" && <ChevronDown size={13} className="text-white/35" />}
+            </button>
           </div>
         </aside>
 
@@ -528,31 +1086,31 @@ export default function AdminDemoApp() {
               <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]">
                 <Panel title={pathname.includes("/edit") && currentProduct ? `Edit ${currentProduct.name}` : "Product catalog"}>
                   {pathname.endsWith("/new") ? (
-                    <ProductForm form={productForm} setForm={setProductForm} onSubmit={addProduct} />
+                    <ProductForm form={productForm} setForm={setProductForm} categories={state.categories} onSubmit={addProduct} />
                   ) : currentProduct && pathname.includes("/edit") ? (
-                    <ProductEditor product={currentProduct} onSave={(updated) => { setState((current) => ({ ...current, products: current.products.map((product) => product.id === updated.id ? updated : product) })); setNotice("Product updated."); }} />
+                    <ProductEditor product={currentProduct} onSave={updateProduct} />
                   ) : (
                     <ProductTable products={filteredProducts} onStock={updateStock} />
                   )}
                   {!pathname.includes("/new") && !pathname.includes("/edit") && <Link href="/admin/products/new" className="mt-4 inline-flex items-center gap-2 rounded-lg bg-orange-500 px-3.5 py-2.5 text-[11px] font-semibold text-black"><Plus size={14} /> Add product</Link>}
                 </Panel>
-                <Panel title="Add product"><ProductForm form={productForm} setForm={setProductForm} onSubmit={addProduct} /></Panel>
+                <Panel title="Add product"><ProductForm form={productForm} setForm={setProductForm} categories={state.categories} onSubmit={addProduct} /></Panel>
               </div>
             )}
 
             {section === "inventory" && <Panel title="Stock management" subtitle="Update available quantities across the catalog"><ProductTable products={filteredProducts} onStock={updateStock} /></Panel>}
 
-            {section === "orders" && <Panel title={selectedOrder ? "Order details" : "Orders"}>{selectedOrder ? <OrderDetail order={selectedOrder} onStatus={updateOrder} /> : <OrderTable orders={filteredOrders} onStatus={updateOrder} />}</Panel>}
+            {section === "orders" && <Panel title={selectedOrder ? "Order details" : "Orders"}>{selectedOrder ? <OrderDetail order={selectedOrder} onStatus={updateOrder} live={backendMode === "live"} /> : <OrderTable orders={filteredOrders} onStatus={updateOrder} live={backendMode === "live"} />}</Panel>}
 
-            {section === "payments" && <Panel title="Payment records" subtitle="Transaction status and payment methods"><OrderTable orders={state.orders} onStatus={updateOrder} showPayment /></Panel>}
+            {section === "payments" && (backendMode === "live" ? <PaymentReviewQueue /> : <Panel title="Payment records" subtitle="Transaction status and payment methods"><OrderTable orders={state.orders} onStatus={updateOrder} showPayment /></Panel>)}
 
             {section === "customers" && <Panel title={selectedCustomer ? "Customer profile" : "Customers"}>{selectedCustomer ? <CustomerDetail customer={selectedCustomer} /> : <CustomerTable customers={filteredCustomers} />}</Panel>}
 
-            {section === "categories" && <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]"><Panel title="Categories"><div className="divide-y divide-white/[0.07]">{state.categories.map((category) => <div key={category.id} className="flex items-center justify-between gap-3 py-3"><div><p className="text-[11px] font-medium text-white/85">{category.name}</p><p className="mt-1 text-[9px] text-white/35">/{category.slug} · {state.products.filter((product) => product.category === category.name).length} products</p></div><div className="flex gap-2"><button type="button" onClick={() => setState((current) => ({ ...current, categories: current.categories.map((item) => item.id === category.id ? { ...item, isActive: !item.isActive } : item) }))} className="rounded-md border border-white/[0.09] px-2 py-1 text-[9px] text-white/60">{category.isActive ? "Active" : "Hidden"}</button><button type="button" aria-label={`Delete ${category.name}`} onClick={() => setState((current) => ({ ...current, categories: current.categories.filter((item) => item.id !== category.id) }))} className="rounded-md border border-rose-500/20 px-2 py-1 text-[9px] text-rose-300">Delete</button></div></div>)}</div></Panel><Panel title="Add category"><form onSubmit={addCategory} className="space-y-3"><Field label="Name"><input required value={categoryForm.name} onChange={(event) => setCategoryForm((current) => ({ ...current, name: event.target.value }))} /></Field><Field label="Description"><textarea rows={3} value={categoryForm.description} onChange={(event) => setCategoryForm((current) => ({ ...current, description: event.target.value }))} /></Field><SubmitButton>Add category</SubmitButton></form></Panel></div>}
+            {section === "categories" && <div className="grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_340px]"><Panel title="Categories"><div className="divide-y divide-white/[0.07]">{state.categories.map((category) => <div key={category.id} className="flex items-center justify-between gap-3 py-3"><div><p className="text-[11px] font-medium text-white/85">{category.name}</p><p className="mt-1 text-[9px] text-white/35">/{category.slug} · {state.products.filter((product) => product.category === category.name).length} products</p></div><div className="flex gap-2"><button type="button" onClick={() => updateCategory(category, { isActive: !category.isActive })} className="rounded-md border border-white/[0.09] px-2 py-1 text-[9px] text-white/60">{category.isActive ? "Active" : "Hidden"}</button><button type="button" aria-label={`Delete ${category.name}`} onClick={() => archiveCategory(category)} className="rounded-md border border-rose-500/20 px-2 py-1 text-[9px] text-rose-300">Hide</button></div></div>)}</div></Panel><Panel title="Add category"><form onSubmit={addCategory} className="space-y-3"><Field label="Name"><input required value={categoryForm.name} onChange={(event) => setCategoryForm((current) => ({ ...current, name: event.target.value }))} /></Field><Field label="Description"><textarea rows={3} value={categoryForm.description} onChange={(event) => setCategoryForm((current) => ({ ...current, description: event.target.value }))} /></Field><SubmitButton>Add category</SubmitButton></form></Panel></div>}
 
-            {section === "notifications" && <Panel title="Store announcements"><form onSubmit={(event) => { event.preventDefault(); const form = event.currentTarget; const input = new FormData(form).get("message"); if (typeof input === "string" && input.trim()) { setState((current) => ({ ...current, notifications: [input.trim(), ...current.notifications] })); form.reset(); } }} className="mb-4 flex gap-2"><input name="message" required placeholder="Write an announcement..." className="min-w-0 flex-1 rounded-lg border border-white/[0.09] bg-white/[0.025] px-3 py-2.5 text-[11px] outline-none placeholder:text-white/30" /><button className="rounded-lg bg-orange-500 px-3.5 py-2 text-[11px] font-semibold text-black">Add</button></form><div className="space-y-2">{state.notifications.map((item, index) => <div key={`${item}-${index}`} className="flex items-center justify-between gap-3 rounded-lg border border-white/[0.07] px-3 py-3 text-[11px]"><span>{item}</span><button type="button" onClick={() => setState((current) => ({ ...current, notifications: current.notifications.filter((_, itemIndex) => itemIndex !== index) }))} className="text-rose-300">Remove</button></div>)}</div></Panel>}
+            {section === "notifications" && <Panel title="Store announcements"><form onSubmit={addAnnouncement} className="mb-4 flex gap-2"><input name="message" required maxLength={300} placeholder="Write an announcement..." className="min-w-0 flex-1 rounded-lg border border-white/[0.09] bg-white/[0.025] px-3 py-2.5 text-[11px] outline-none placeholder:text-white/30" /><button className="rounded-lg bg-orange-500 px-3.5 py-2 text-[11px] font-semibold text-black">Add</button></form><div className="space-y-2">{state.notifications.map((item, index) => <div key={`${item}-${index}`} className="flex items-center justify-between gap-3 rounded-lg border border-white/[0.07] px-3 py-3 text-[11px]"><span>{item}</span><button type="button" onClick={() => void saveAnnouncements(state.notifications.filter((_, itemIndex) => itemIndex !== index))} className="text-rose-300">Remove</button></div>)}</div></Panel>}
 
-            {section === "content" && <Panel title="Storefront content"><p className="mb-3 text-[10px] text-white/35">Changes will appear across the storefront.</p><textarea value={contentDraft} onChange={(event) => setContentDraft(event.target.value)} rows={25} className="w-full rounded-lg border border-white/[0.09] bg-white/[0.025] p-3 font-mono text-[11px] leading-5 text-white/80 outline-none focus:border-orange-500/50" /><button type="button" onClick={() => { try { const content = JSON.parse(contentDraft); if (!content || typeof content !== "object" || !content.brand || !content.home || !content.footer) throw new Error("Missing required storefront sections."); setState((current) => ({ ...current, content })); setNotice("Storefront content saved."); } catch (error) { setNotice(error instanceof Error ? `Content was not saved: ${error.message}` : "Content was not saved."); } }} className="mt-3 inline-flex items-center gap-2 rounded-lg bg-orange-500 px-3.5 py-2.5 text-[11px] font-semibold text-black"><Save size={14} /> Save content</button></Panel>}
+            {section === "content" && <Panel title="Storefront content"><p className="mb-3 text-[10px] text-white/35">Changes will appear across the storefront.</p><textarea value={contentDraft} onChange={(event) => setContentDraft(event.target.value)} rows={25} className="w-full rounded-lg border border-white/[0.09] bg-white/[0.025] p-3 font-mono text-[11px] leading-5 text-white/80 outline-none focus:border-orange-500/50" /><button type="button" onClick={() => void saveContent()} className="mt-3 inline-flex items-center gap-2 rounded-lg bg-orange-500 px-3.5 py-2.5 text-[11px] font-semibold text-black"><Save size={14} /> Save content</button></Panel>}
           </div>
         </section>
       </div>
@@ -596,9 +1154,9 @@ function SubmitButton({ children }: { children: React.ReactNode }) {
   return <button className="inline-flex items-center gap-2 rounded-lg bg-orange-500 px-3.5 py-2.5 text-[11px] font-semibold text-black"><Save size={13} />{children}</button>;
 }
 
-function ProductForm({ form, setForm, onSubmit }: { form: { name: string; brand: string; category: string; price: string; stockQuantity: string; image: string; description: string }; setForm: React.Dispatch<React.SetStateAction<typeof form>>; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
+function ProductForm({ form, setForm, categories, onSubmit }: { form: { name: string; brand: string; category: string; price: string; stockQuantity: string; image: string; description: string }; setForm: React.Dispatch<React.SetStateAction<typeof form>>; categories: DemoCategory[]; onSubmit: (event: FormEvent<HTMLFormElement>) => void }) {
   const field = (name: keyof typeof form, label: string, type = "text") => <Field key={name} label={label}><input required={name === "name" || name === "price"} type={type} value={form[name]} onChange={(event) => setForm((current) => ({ ...current, [name]: event.target.value }))} /></Field>;
-  return <form onSubmit={onSubmit} className="space-y-3">{field("name", "Product name")}{field("brand", "Brand")}<Field label="Category"><select value={form.category} onChange={(event) => setForm((current) => ({ ...current, category: event.target.value }))} className="w-full rounded border border-sky-900 bg-[#020b16] px-3 py-2 text-xs text-white">{DEMO_STATE.categories.map((category) => <option key={category.id}>{category.name}</option>)}</select></Field><div className="grid grid-cols-2 gap-3">{field("price", "Price (LKR)", "number")}{field("stockQuantity", "Stock", "number")}</div>{field("image", "Image path") }<Field label="Description"><textarea rows={3} value={form.description} onChange={(event) => setForm((current) => ({ ...current, description: event.target.value }))} /></Field><SubmitButton>Save product</SubmitButton></form>;
+  return <form onSubmit={onSubmit} className="space-y-3">{field("name", "Product name")}{field("brand", "Brand")}<Field label="Category"><select value={form.category} onChange={(event) => setForm((current) => ({ ...current, category: event.target.value }))} className="w-full rounded border border-sky-900 bg-[#020b16] px-3 py-2 text-xs text-white">{categories.map((category) => <option key={category.id}>{category.name}</option>)}</select></Field><div className="grid grid-cols-2 gap-3">{field("price", "Price (LKR)", "number")}{field("stockQuantity", "Stock", "number")}</div>{field("image", "Image path") }<Field label="Description"><textarea rows={3} value={form.description} onChange={(event) => setForm((current) => ({ ...current, description: event.target.value }))} /></Field><SubmitButton>Save product</SubmitButton></form>;
 }
 
 function ProductEditor({ product, onSave }: { product: Product; onSave: (product: Product) => void }) {
@@ -609,15 +1167,26 @@ function ProductEditor({ product, onSave }: { product: Product; onSave: (product
 }
 
 function ProductTable({ products, onStock }: { products: Product[]; onStock: (productId: string, value: string) => void }) {
-  return <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-left text-[11px]"><thead className="text-[9px] uppercase tracking-wider text-white/30"><tr><th className="pb-3">Product</th><th className="pb-3">Brand</th><th className="pb-3">Price</th><th className="pb-3">Stock</th><th className="pb-3">Edit</th></tr></thead><tbody className="divide-y divide-white/[0.065]">{products.map((product) => <tr key={product.id} className="group"><td className="py-3"><div className="flex items-center gap-3"><div className="relative h-10 w-10 overflow-hidden rounded-lg border border-white/[0.07] bg-black/20">{product.image && <Image src={product.image} alt="" fill sizes="40px" className="object-contain p-1" />}</div><div><p className="max-w-48 truncate font-medium text-white/80">{product.name}</p><p className="mt-1 text-[9px] text-white/35">{product.category}</p></div></div></td><td className="py-3 text-white/45">{product.brand}</td><td className="py-3 text-white/75">{money(product.price)}</td><td className="py-3"><input aria-label={`Stock for ${product.name}`} type="number" min="0" value={product.stockQuantity ?? 0} onChange={(event) => onStock(product.id, event.target.value)} className="w-16 rounded-md border border-white/[0.09] bg-white/[0.025] px-2 py-1.5 outline-none focus:border-orange-500/40" /></td><td className="py-3"><Link href={`/admin/products/${encodeURIComponent(product.id)}/edit`} className="text-orange-300 hover:text-orange-200">Edit</Link></td></tr>)}</tbody></table>{products.length === 0 && <p className="py-8 text-center text-[11px] text-white/35">No products match this search.</p>}</div>;
+  return <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-left text-[11px]"><thead className="text-[9px] uppercase tracking-wider text-white/30"><tr><th className="pb-3">Product</th><th className="pb-3">Brand</th><th className="pb-3">Price</th><th className="pb-3">Stock</th><th className="pb-3">Edit</th></tr></thead><tbody className="divide-y divide-white/[0.065]">{products.map((product) => <tr key={product.id} className="group"><td className="py-3"><div className="flex items-center gap-3"><div className="relative h-10 w-10 overflow-hidden rounded-lg border border-white/[0.07] bg-black/20">{product.image && <Image src={product.image} alt="" fill sizes="40px" className="object-contain p-1" />}</div><div><p className="max-w-48 truncate font-medium text-white/80">{product.name}</p><p className="mt-1 text-[9px] text-white/35">{product.category}</p></div></div></td><td className="py-3 text-white/45">{product.brand}</td><td className="py-3 text-white/75">{money(product.price)}</td><td className="py-3"><StockInput key={`${product.id}-${product.stockQuantity ?? 0}`} product={product} onSave={onStock} /></td><td className="py-3"><Link href={`/admin/products/${encodeURIComponent(product.id)}/edit`} className="text-orange-300 hover:text-orange-200">Edit</Link></td></tr>)}</tbody></table>{products.length === 0 && <p className="py-8 text-center text-[11px] text-white/35">No products match this search.</p>}</div>;
 }
 
-function OrderTable({ orders, onStatus, showPayment = false }: { orders: DemoState["orders"]; onStatus: (orderId: string, status: string) => void; showPayment?: boolean }) {
-  return <div className="overflow-x-auto"><table className="w-full min-w-[570px] text-left text-[11px]"><thead className="text-[9px] uppercase tracking-wider text-white/30"><tr><th className="pb-3">Order</th><th className="pb-3">Customer</th><th className="pb-3">Total</th>{showPayment && <th className="pb-3">Payment</th>}<th className="pb-3">Status</th></tr></thead><tbody className="divide-y divide-white/[0.065]">{orders.map((order) => <tr key={order.id}><td className="py-3"><Link href={`/admin/orders/${encodeURIComponent(order.id)}`} className="font-medium text-orange-300 hover:text-orange-200">{order.orderNumber}</Link></td><td className="py-3"><p className="text-white/75">{order.customerName}</p><p className="mt-1 text-[9px] text-white/35">{order.customerEmail}</p></td><td className="py-3 text-white/75">{money(order.total)}</td>{showPayment && <td className="py-3 text-white/45">{order.paymentStatus} · {order.paymentMethod}</td>}<td className="py-3"><select value={order.status} onChange={(event) => onStatus(order.id, event.target.value)} className="rounded-md border border-white/[0.09] bg-[#151515] px-2 py-1.5 text-[9px] outline-none">{["PENDING", "PROCESSING", "SHIPPED", "DELIVERED", "CANCELLED"].map((status) => <option key={status}>{status}</option>)}</select></td></tr>)}</tbody></table>{orders.length === 0 && <p className="py-8 text-center text-[11px] text-white/35">No orders found.</p>}</div>;
+function StockInput({ product, onSave }: { product: Product; onSave: (productId: string, value: string) => void }) {
+  const [value, setValue] = useState(String(product.stockQuantity ?? 0));
+  return <input aria-label={`Stock for ${product.name}`} type="number" min="0" value={value} onChange={(event) => setValue(event.target.value)} onBlur={() => { if (Number(value) !== (product.stockQuantity ?? 0)) onSave(product.id, value); }} className="w-16 rounded-md border border-white/[0.09] bg-white/[0.025] px-2 py-1.5 outline-none focus:border-orange-500/40" />;
 }
 
-function OrderDetail({ order, onStatus }: { order: DemoState["orders"][number]; onStatus: (id: string, status: string) => void }) {
-  return <div className="max-w-xl space-y-3 text-[11px]"><Detail label="Customer" value={`${order.customerName} · ${order.customerEmail}`} /><Detail label="Order total" value={money(order.total)} /><Detail label="Payment method" value={order.paymentMethod} /><Detail label="Payment status" value={order.paymentStatus} /><label className="flex items-center gap-3 text-white/40">Order status<select value={order.status} onChange={(event) => onStatus(order.id, event.target.value)} className="ml-auto rounded-md border border-white/[0.09] bg-[#151515] px-2.5 py-1.5 text-white">{["PENDING", "PROCESSING", "SHIPPED", "DELIVERED", "CANCELLED"].map((status) => <option key={status}>{status}</option>)}</select></label></div>;
+function OrderTable({ orders, onStatus, showPayment = false, live = false }: { orders: DemoState["orders"]; onStatus: (orderId: string, status: string) => void; showPayment?: boolean; live?: boolean }) {
+  const statuses = live
+    ? ["PENDING", "CONFIRMED", "PROCESSING", "SHIPPED", "READY_FOR_PICKUP", "COMPLETED", "CANCELLED"]
+    : ["PENDING", "PROCESSING", "SHIPPED", "DELIVERED", "CANCELLED"];
+  return <div className="overflow-x-auto"><table className="w-full min-w-[570px] text-left text-[11px]"><thead className="text-[9px] uppercase tracking-wider text-white/30"><tr><th className="pb-3">Order</th><th className="pb-3">Customer</th><th className="pb-3">Total</th>{showPayment && <th className="pb-3">Payment</th>}<th className="pb-3">Status</th></tr></thead><tbody className="divide-y divide-white/[0.065]">{orders.map((order) => <tr key={order.id}><td className="py-3"><Link href={`/admin/orders/${encodeURIComponent(order.id)}`} className="font-medium text-orange-300 hover:text-orange-200">{order.orderNumber}</Link></td><td className="py-3"><p className="text-white/75">{order.customerName}</p><p className="mt-1 text-[9px] text-white/35">{order.customerEmail}</p></td><td className="py-3 text-white/75">{money(order.total)}</td>{showPayment && <td className="py-3 text-white/45">{order.paymentStatus} · {getOrderPaymentLabel(order.paymentMethod)}</td>}<td className="py-3"><select value={order.status} onChange={(event) => onStatus(order.id, event.target.value)} className="rounded-md border border-white/[0.09] bg-[#151515] px-2 py-1.5 text-[9px] outline-none">{statuses.map((status) => <option key={status}>{status}</option>)}</select></td></tr>)}</tbody></table>{orders.length === 0 && <p className="py-8 text-center text-[11px] text-white/35">No orders found.</p>}</div>;
+}
+
+function OrderDetail({ order, onStatus, live = false }: { order: DemoState["orders"][number]; onStatus: (id: string, status: string) => void; live?: boolean }) {
+  const statuses = live
+    ? ["PENDING", "CONFIRMED", "PROCESSING", "SHIPPED", "READY_FOR_PICKUP", "COMPLETED", "CANCELLED"]
+    : ["PENDING", "PROCESSING", "SHIPPED", "DELIVERED", "CANCELLED"];
+  return <div className="max-w-xl space-y-3 text-[11px]"><Detail label="Customer" value={`${order.customerName} · ${order.customerEmail}`} /><Detail label="Order total" value={money(order.total)} /><Detail label="Payment" value={getOrderPaymentLabel(order.paymentMethod)} />{order.paymentMethod.toLowerCase() !== "none" && <Detail label="Payment status" value={order.paymentStatus} />}<label className="flex items-center gap-3 text-white/40">Order status<select value={order.status} onChange={(event) => onStatus(order.id, event.target.value)} className="ml-auto rounded-md border border-white/[0.09] bg-[#151515] px-2.5 py-1.5 text-white">{statuses.map((status) => <option key={status}>{status}</option>)}</select></label></div>;
 }
 
 function CustomerTable({ customers }: { customers: DemoState["customers"] }) {

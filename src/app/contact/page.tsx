@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 
 import { ContactForm } from "@/components/contact/ContactForm";
-import { getStorefrontContent } from "@/lib/storefront-content";
+import { getStorefrontContent } from "@/lib/storefront-content-server";
 
 const faqs = [
   {

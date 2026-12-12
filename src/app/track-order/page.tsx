@@ -8,12 +8,17 @@ import {
   DEMO_STORAGE_KEY,
   type DemoOrder,
 } from "@/lib/demo-store";
+import { apiRequest, ClientApiError } from "@/lib/client-api";
 
 type TrackedOrder = {
   orderNumber: string;
   status: string;
   createdAt: string;
   paymentMethod: string;
+  paymentStatus: string;
+  paymentReference: string | null;
+  receiptSubmittedAt: string | null;
+  receiptExpiresAt: string | null;
   subtotal: number;
   deliveryFee: number;
   total: number;
@@ -24,7 +29,7 @@ type TrackedOrder = {
     quantity: number;
   }[];
   statusHistory: {
-    fromStatus: string;
+    fromStatus: string | null;
     toStatus: string;
     createdAt: string;
   }[];
@@ -86,6 +91,10 @@ export default function TrackOrderPage() {
   const [order, setOrder] = useState<TrackedOrder | null>(null);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
+  const [liveBackend, setLiveBackend] = useState(false);
+  const [receiptFile, setReceiptFile] = useState<File | null>(null);
+  const [receiptLoading, setReceiptLoading] = useState(false);
+  const [receiptNotice, setReceiptNotice] = useState("");
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -94,6 +103,30 @@ export default function TrackOrderPage() {
     setOrder(null);
 
     try {
+      try {
+        const result = await apiRequest<{ order: TrackedOrder }>(
+          "/api/orders/track",
+          {
+            method: "POST",
+            body: JSON.stringify({
+              orderNumber: orderNumber.trim(),
+              email: email.trim(),
+            }),
+          }
+        );
+        setLiveBackend(true);
+        setOrder(result.order);
+        return;
+      } catch (requestError) {
+        if (
+          !(requestError instanceof ClientApiError) ||
+          requestError.code !== "BACKEND_DEMO_MODE"
+        ) {
+          throw requestError;
+        }
+        setLiveBackend(false);
+      }
+
       const saved = window.localStorage.getItem(DEMO_STORAGE_KEY);
       const parsed: unknown = saved ? JSON.parse(saved) : null;
       const storedOrders =
@@ -120,6 +153,10 @@ export default function TrackOrderPage() {
         status: match.status,
         createdAt: match.createdAt,
         paymentMethod: match.paymentMethod,
+        paymentStatus: match.paymentStatus,
+        paymentReference: null,
+        receiptSubmittedAt: null,
+        receiptExpiresAt: null,
         subtotal: match.total,
         deliveryFee: 0,
         total: match.total,
@@ -131,6 +168,46 @@ export default function TrackOrderPage() {
       setError("Browser storage could not be read.");
     } finally {
       setLoading(false);
+    }
+  }
+
+  async function submitReceipt(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!order || !receiptFile) {
+      setReceiptNotice("Choose a receipt file before submitting.");
+      return;
+    }
+
+    setReceiptLoading(true);
+    setReceiptNotice("");
+    const formData = new FormData();
+    formData.set("orderNumber", order.orderNumber);
+    formData.set("email", email.trim());
+    formData.set("file", receiptFile);
+    try {
+      await apiRequest<{ submitted: boolean }>("/api/orders/receipt", {
+        method: "POST",
+        body: formData,
+      });
+      setOrder((current) =>
+        current
+          ? {
+              ...current,
+              paymentStatus: "PAYMENT_VERIFICATION_PENDING",
+              receiptSubmittedAt: new Date().toISOString(),
+            }
+          : current
+      );
+      setReceiptFile(null);
+      setReceiptNotice("Receipt submitted. Payment is awaiting verification.");
+    } catch (uploadError) {
+      setReceiptNotice(
+        uploadError instanceof Error
+          ? uploadError.message
+          : "Receipt upload failed. Please try again."
+      );
+    } finally {
+      setReceiptLoading(false);
     }
   }
 
@@ -321,12 +398,51 @@ export default function TrackOrderPage() {
                   </div>
                 </dl>
                 <p className="mt-4 text-[9px] capitalize text-white/40">
-                  {order.paymentMethod === "cod"
-                    ? "Cash on Delivery"
-                    : order.paymentMethod === "bank"
-                      ? "Bank Transfer"
-                      : "Credit / Debit Card"}
+                  {order.paymentMethod === "none"
+                    ? "Payment to be arranged on WhatsApp"
+                    : order.paymentMethod === "cod"
+                      ? "Cash on Delivery"
+                      : order.paymentMethod === "bank"
+                        ? "Bank Transfer"
+                        : "Credit / Debit Card"}
                 </p>
+                {order.paymentMethod !== "none" && (
+                  <p className="mt-2 text-[9px] text-white/40">
+                    Payment status: {formatStatus(order.paymentStatus)}
+                  </p>
+                )}
+                {order.paymentReference && (
+                  <p className="mt-2 text-[9px] text-white/40">
+                    Payment reference: <span className="font-mono text-white/65">{order.paymentReference}</span>
+                  </p>
+                )}
+                {liveBackend &&
+                  order.paymentMethod === "bank" &&
+                  order.paymentStatus !== "PAID" &&
+                  order.paymentStatus !== "REFUNDED" &&
+                  order.paymentStatus !== "CANCELLED" &&
+                  order.status !== "CANCELLED" && (
+                    <form onSubmit={submitReceipt} className="mt-5 border-t border-white/[0.07] pt-4">
+                      <label className="block text-[10px] text-white/55">
+                        Bank transfer receipt (PDF, JPEG or PNG; max 4 MB)
+                        <input
+                          type="file"
+                          accept="application/pdf,image/jpeg,image/png"
+                          onChange={(event) => setReceiptFile(event.target.files?.[0] ?? null)}
+                          className="mt-2 block w-full text-[10px] file:mr-3 file:border-0 file:bg-amber-600 file:px-3 file:py-2 file:text-[9px] file:font-bold file:text-black"
+                        />
+                      </label>
+                      {receiptNotice && (
+                        <p role="status" className="mt-2 text-[10px] text-white/65">{receiptNotice}</p>
+                      )}
+                      <button
+                        disabled={receiptLoading || !receiptFile}
+                        className="mt-3 w-full bg-amber-600 px-3 py-2.5 text-[9px] font-bold uppercase text-black disabled:opacity-50"
+                      >
+                        {receiptLoading ? "Submitting..." : "Submit receipt"}
+                      </button>
+                    </form>
+                  )}
               </div>
             </div>
           </div>

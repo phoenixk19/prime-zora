@@ -1,7 +1,10 @@
 import { notFound } from "next/navigation";
 
 import ProductDetailsClient from "@/components/products/ProductDetailsClient";
-import { DEMO_PRODUCTS_SEED } from "@/lib/demo-store";
+import {
+  getPublicProduct,
+  getRelatedPublicProducts,
+} from "@/lib/catalog-service";
 
 type ProductPageProps = {
   params: Promise<{
@@ -18,17 +21,12 @@ export default async function ProductPage({
 
   const decodedSlug = decodeURIComponent(slug).trim();
 
-  const product = DEMO_PRODUCTS_SEED.find((item) => item.slug === decodedSlug);
+  const product = await getPublicProduct(decodedSlug);
   if (!product) {
     notFound();
   }
 
-  const relatedProducts = DEMO_PRODUCTS_SEED.filter(
-    (item) =>
-      item.category === product.category &&
-      item.id !== product.id &&
-      item.inStock
-  ).slice(0, 4);
+  const relatedProducts = await getRelatedPublicProducts(product);
 
   return (
     <ProductDetailsClient

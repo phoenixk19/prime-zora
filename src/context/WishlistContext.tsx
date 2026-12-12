@@ -30,24 +30,32 @@ export function WishlistProvider({ children }: { children: ReactNode }) {
   const [isLoaded, setIsLoaded] = useState(false);
 
   useEffect(() => {
-    try {
-      const stored = window.localStorage.getItem(WISHLIST_STORAGE_KEY);
-      if (stored) {
-        const parsed: unknown = JSON.parse(stored);
-        if (Array.isArray(parsed)) {
-          setItems(parsed.filter((product): product is Product =>
-            !!product &&
-            typeof product === "object" &&
-            typeof product.id === "string" &&
-            typeof product.name === "string"
-          ));
+    let active = true;
+    const timeoutId = window.setTimeout(() => {
+      try {
+        const stored = window.localStorage.getItem(WISHLIST_STORAGE_KEY);
+        if (stored) {
+          const parsed: unknown = JSON.parse(stored);
+          if (Array.isArray(parsed) && active) {
+            setItems(parsed.filter((product): product is Product =>
+              !!product &&
+              typeof product === "object" &&
+              typeof product.id === "string" &&
+              typeof product.name === "string"
+            ));
+          }
         }
+      } catch (error) {
+        console.error("Could not load the saved demo wishlist:", error);
+      } finally {
+        if (active) setIsLoaded(true);
       }
-    } catch (error) {
-      console.error("Could not load the saved demo wishlist:", error);
-    } finally {
-      setIsLoaded(true);
-    }
+    }, 0);
+
+    return () => {
+      active = false;
+      window.clearTimeout(timeoutId);
+    };
   }, []);
 
   useEffect(() => {

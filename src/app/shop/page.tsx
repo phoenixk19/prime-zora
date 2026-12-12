@@ -1,19 +1,28 @@
 import { getCatalogCategories, normalizeCategorySlug } from "@/lib/categories";
-import { getStorefrontContent } from "@/lib/storefront-content";
-import { DEMO_PRODUCTS_SEED } from "@/lib/demo-store";
+import { getPublicCatalog } from "@/lib/catalog-service";
+import { getStorefrontContent } from "@/lib/storefront-content-server";
 
 import ShopClient from "./ShopClient";
 
 export const dynamic = "force-dynamic";
 
 export default async function ShopPage() {
-  const [categories, content] = await Promise.all([
+  const [categories, content, catalog] = await Promise.all([
     getCatalogCategories(),
     getStorefrontContent(),
+    getPublicCatalog({
+      page: 1,
+      pageSize: 100,
+      search: "",
+      category: "",
+      brand: "",
+      featured: null,
+      inStock: null,
+      sort: "newest",
+      ids: [],
+    }),
   ]);
-  const productRecords = [...DEMO_PRODUCTS_SEED].sort((a, b) =>
-    (b.createdAt ?? "").localeCompare(a.createdAt ?? "")
-  );
+  const productRecords = catalog.products;
   const brands = [...new Set(productRecords.map(({ brand }) => brand))].sort();
 
   return (

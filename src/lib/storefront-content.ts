@@ -1,5 +1,3 @@
-import demoStorefrontData from "@/data/demo-storefront.json";
-
 export type ContentLink = {
   label: string;
   href: string;
@@ -178,18 +176,6 @@ export type StorefrontContent = {
 };
 
 type RecordValue = Record<string, unknown>;
-
-const BUSINESS_CONTACT = {
-  phone: "+94 76 41 32 650",
-  phoneHref: "tel:+94764132650",
-  email: "primezorasolution@gmail.com",
-  emailHref: "mailto:primezorasolution@gmail.com",
-  address: "Ehaliyagoda, Sri Lanka",
-  addressHref: "https://maps.google.com/?q=Ehaliyagoda,+Sri+Lanka",
-  facebookHref:
-    "https://www.facebook.com/profile.php?id=61592915424823&mibextid=ZbWKwL",
-  whatsappHref: "https://wa.me/94764132650",
-} as const;
 
 function isRecord(value: unknown): value is RecordValue {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -470,39 +456,4 @@ function isSafeImageUrl(value: string): boolean {
     (value.startsWith("/") && !value.startsWith("//")) ||
     /^https:\/\//i.test(value)
   );
-}
-
-const storefrontContent = demoStorefrontData as StorefrontContent;
-
-export async function getStorefrontContent(): Promise<StorefrontContent> {
-  return {
-    ...storefrontContent,
-    contact: {
-      ...storefrontContent.contact,
-      phone: BUSINESS_CONTACT.phone,
-      email: BUSINESS_CONTACT.email,
-      address: BUSINESS_CONTACT.address,
-    },
-    footer: {
-      ...storefrontContent.footer,
-      phone: BUSINESS_CONTACT.phone,
-      phoneHref: BUSINESS_CONTACT.phoneHref,
-      email: BUSINESS_CONTACT.email,
-      emailHref: BUSINESS_CONTACT.emailHref,
-      address: BUSINESS_CONTACT.address,
-      addressHref: BUSINESS_CONTACT.addressHref,
-      socials: storefrontContent.footer.socials.map((social) => {
-        if (social.icon === "Facebook") {
-          return { ...social, href: BUSINESS_CONTACT.facebookHref };
-        }
-        if (social.icon === "WhatsApp") {
-          return { ...social, href: BUSINESS_CONTACT.whatsappHref };
-        }
-        if (social.icon === "Email") {
-          return { ...social, href: BUSINESS_CONTACT.emailHref };
-        }
-        return social;
-      }),
-    },
-  };
 }

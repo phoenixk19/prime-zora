@@ -62,9 +62,9 @@ export const DEMO_STATE: DemoState = {
     { id: "demo-customer-3", name: "Ravindu Fernando", email: "ravindu@example.test", phone: "+94 76 345 6789", city: "Galle", orderCount: 1 },
   ],
   orders: [
-    { id: "demo-order-1003", orderNumber: "PZ-2026-1003", customerName: "Kasun Perera", customerEmail: "kasun@example.test", total: 124900, paymentMethod: "Cash on Delivery", paymentStatus: "PENDING", status: "PENDING", createdAt: "2026-11-28T08:30:00.000Z" },
-    { id: "demo-order-1002", orderNumber: "PZ-2026-1002", customerName: "Nimali Silva", customerEmail: "nimali@example.test", total: 46990, paymentMethod: "Bank Transfer", paymentStatus: "PAID", status: "PROCESSING", createdAt: "2026-11-26T11:15:00.000Z" },
-    { id: "demo-order-1001", orderNumber: "PZ-2026-1001", customerName: "Ravindu Fernando", customerEmail: "ravindu@example.test", total: 30800, paymentMethod: "Card", paymentStatus: "PAID", status: "SHIPPED", createdAt: "2026-11-24T05:10:00.000Z" },
+    { id: "demo-order-1003", orderNumber: "PZ-2026-1003", customerName: "Kasun Perera", customerEmail: "kasun@example.test", total: 124900, paymentMethod: "None", paymentStatus: "PENDING", status: "PENDING", createdAt: "2026-11-28T08:30:00.000Z" },
+    { id: "demo-order-1002", orderNumber: "PZ-2026-1002", customerName: "Nimali Silva", customerEmail: "nimali@example.test", total: 46990, paymentMethod: "None", paymentStatus: "PENDING", status: "PROCESSING", createdAt: "2026-11-26T11:15:00.000Z" },
+    { id: "demo-order-1001", orderNumber: "PZ-2026-1001", customerName: "Ravindu Fernando", customerEmail: "ravindu@example.test", total: 30800, paymentMethod: "None", paymentStatus: "PENDING", status: "SHIPPED", createdAt: "2026-11-24T05:10:00.000Z" },
   ],
   content: DEMO_CONTENT,
   notifications: ["Welcome to Primezora Store Management."],

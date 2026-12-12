@@ -10,7 +10,7 @@ import {
 } from "lucide-react";
 
 import { AnimatedStats } from "@/components/about/AnimatedStats";
-import { getStorefrontContent } from "@/lib/storefront-content";
+import { getStorefrontContent } from "@/lib/storefront-content-server";
 
 const valueIcons = [Rocket, Eye, Heart];
 const principles = [

@@ -1,6 +1,7 @@
 export const RATE_LIMIT_POLICIES = {
   customerLoginIp: { limit: 20, window: "15 m" },
   customerLoginAccount: { limit: 5, window: "15 m" },
+  customerData: { limit: 120, window: "1 m" },
   customerRegistrationIp: { limit: 5, window: "1 h" },
   customerRegistrationAccount: { limit: 3, window: "1 d" },
   customerEmailConfirmationIp: { limit: 10, window: "1 h" },
@@ -11,6 +12,7 @@ export const RATE_LIMIT_POLICIES = {
   customerEmailVerificationIp: { limit: 30, window: "1 h" },
   adminLoginIp: { limit: 10, window: "15 m" },
   adminLoginAccount: { limit: 5, window: "15 m" },
+  adminData: { limit: 120, window: "1 m" },
   checkoutCustomer: { limit: 10, window: "10 m" },
   customerProductReview: { limit: 10, window: "10 m" },
   checkoutIp: { limit: 30, window: "10 m" },

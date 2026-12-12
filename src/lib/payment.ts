@@ -6,9 +6,11 @@
  * This module is the single source of truth for all payment-related logic,
  * constants, interfaces, and providers.
  *
- * Current supported payment methods:
+ * Legacy payment-provider methods:
  *   - "cod"  : Cash on Delivery (offline settlement upon delivery)
  *   - "bank" : Bank Transfer (offline direct bank deposit / slip verification)
+ *
+ * Current checkout does not collect or select a payment method.
  *
  * Architecture Design:
  *   Future third-party gateways can implement `PaymentProvider` and register
@@ -26,9 +28,6 @@ export const BANK_TRANSFER_PAYMENT_WINDOW_MS = 24 * 60 * 60 * 1000;
 
 export const SUPPORTED_PAYMENT_METHODS = ["cod", "bank", "card"] as const;
 export type PaymentMethod = (typeof SUPPORTED_PAYMENT_METHODS)[number];
-export const CHECKOUT_PAYMENT_METHODS = ["cod", "bank"] as const;
-export type CheckoutPaymentMethod = (typeof CHECKOUT_PAYMENT_METHODS)[number];
-
 export interface PaymentMethodConfig {
   id: PaymentMethod;
   name: string;
@@ -77,15 +76,6 @@ export function isSupportedPaymentMethod(value: unknown): value is PaymentMethod
   return (
     typeof value === "string" &&
     (SUPPORTED_PAYMENT_METHODS as readonly string[]).includes(value)
-  );
-}
-
-export function isCheckoutPaymentMethod(
-  value: unknown
-): value is CheckoutPaymentMethod {
-  return (
-    typeof value === "string" &&
-    (CHECKOUT_PAYMENT_METHODS as readonly string[]).includes(value)
   );
 }
 

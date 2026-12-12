@@ -2,6 +2,9 @@
 
 import { Star } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
+import Link from "next/link";
+import { apiRequest, ClientApiError } from "@/lib/client-api";
+import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
 
 export type ProductReviewView = {
   id: string;
@@ -36,6 +39,8 @@ export default function ProductReviews({
   const [isLoading, setIsLoading] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState("");
+  const [liveBackend, setLiveBackend] = useState(false);
+  const [authenticated, setAuthenticated] = useState(false);
   const [summary, setSummary] = useState({
     rating: initialRating,
     reviewCount: initialReviewCount,
@@ -43,8 +48,48 @@ export default function ProductReviews({
 
   useEffect(() => {
     let active = true;
-    const timeout = window.setTimeout(() => {
+    void (async () => {
       try {
+        const headers: Record<string, string> = {};
+        if (
+          process.env.NEXT_PUBLIC_SUPABASE_URL &&
+          process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+        ) {
+          const { data, error: sessionError } =
+            await getSupabaseBrowserClient().auth.getSession();
+          if (sessionError) throw sessionError;
+          if (data.session?.access_token) {
+            headers.Authorization = `Bearer ${data.session.access_token}`;
+            if (active) setAuthenticated(true);
+          }
+        }
+
+        try {
+          const result = await apiRequest<{
+            reviews: ProductReviewView[];
+            summary: { rating: number; reviewCount: number };
+            hasOwnReview: boolean;
+          }>(`/api/products/${encodeURIComponent(slug)}/reviews`, {
+            headers,
+            cache: "no-store",
+          });
+          if (active) {
+            setLiveBackend(true);
+            setReviews(result.reviews);
+            setSummary(result.summary);
+            setHasOwnReview(result.hasOwnReview);
+            onSummaryChange(result.summary.rating, result.summary.reviewCount);
+          }
+          return;
+        } catch (requestError) {
+          if (
+            !(requestError instanceof ClientApiError) ||
+            requestError.code !== "BACKEND_DEMO_MODE"
+          ) {
+            throw requestError;
+          }
+        }
+
         const saved = window.localStorage.getItem(DEMO_REVIEWS_KEY);
         if (saved) {
           const parsed: unknown = JSON.parse(saved);
@@ -57,17 +102,22 @@ export default function ProductReviews({
         }
       } catch (loadError) {
         console.error("Could not load saved product reviews:", loadError);
-        if (active) setError("Saved reviews could not be loaded.");
+        if (active) {
+          setError(
+            loadError instanceof Error
+              ? loadError.message
+              : "Reviews could not be loaded."
+          );
+        }
       } finally {
         if (active) setIsLoading(false);
       }
-    }, 0);
+    })();
 
     return () => {
       active = false;
-      window.clearTimeout(timeout);
     };
-  }, [initialReviews, slug]);
+  }, [initialReviews, onSummaryChange, slug]);
 
   async function submitReview(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -75,6 +125,39 @@ export default function ProductReviews({
     setIsSaving(true);
 
     try {
+      if (liveBackend) {
+        if (
+          !process.env.NEXT_PUBLIC_SUPABASE_URL ||
+          !process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY
+        ) {
+          throw new Error("Customer sign-in is not configured.");
+        }
+        const { data, error: sessionError } =
+          await getSupabaseBrowserClient().auth.getSession();
+        if (sessionError) throw sessionError;
+        if (!data.session?.access_token) {
+          throw new Error("Sign in and complete a purchase to submit a review.");
+        }
+        const result = await apiRequest<{
+          review: ProductReviewView;
+          summary: { rating: number; reviewCount: number };
+        }>(`/api/products/${encodeURIComponent(slug)}/reviews`, {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${data.session.access_token}`,
+          },
+          body: JSON.stringify({ rating, content: content.trim() }),
+        });
+        setReviews((current) => [
+          result.review,
+          ...current.filter((item) => item.id !== result.review.id),
+        ].slice(0, 50));
+        setHasOwnReview(true);
+        setSummary(result.summary);
+        onSummaryChange(result.summary.rating, result.summary.reviewCount);
+        return;
+      }
+
       const review: ProductReviewView = {
         id: `demo-review-${Date.now()}`,
         rating,
@@ -165,8 +248,17 @@ export default function ProductReviews({
               {hasOwnReview ? "Update your review" : "Write a review"}
             </h3>
             <p className="mt-2 text-xs leading-5 text-white/45">
-              Your review is saved in this browser.
+              {liveBackend
+                ? authenticated
+                  ? "Reviews are available to customers with a completed purchase."
+                  : "Sign in and complete a purchase to submit a review."
+                : "Your review is saved in this browser."}
             </p>
+            {liveBackend && !authenticated && (
+              <Link href="/login" className="mt-3 inline-block text-xs text-amber-500 hover:text-amber-400">
+                Sign in to review
+              </Link>
+            )}
 
             <fieldset className="mt-5">
               <legend className="text-xs font-medium text-white/60">

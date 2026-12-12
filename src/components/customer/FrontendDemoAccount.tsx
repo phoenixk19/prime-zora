@@ -16,6 +16,8 @@ import {
   type DemoOrder,
   type DemoState,
 } from "@/lib/demo-store";
+import { getSupabaseBrowserClient } from "@/lib/supabase-browser";
+import { apiRequest } from "@/lib/client-api";
 
 const CUSTOMER_KEY = "primezora-demo-customer";
 const EMPTY_ORDERS: DemoState["orders"] = [];
@@ -67,11 +69,72 @@ export function FrontendDemoAccount() {
   const [orders, setOrders] = useState<DemoState["orders"]>(EMPTY_ORDERS);
   const [loaded, setLoaded] = useState(false);
   const [notice, setNotice] = useState("");
+  const [liveBackend, setLiveBackend] = useState(false);
+  const [liveSignedIn, setLiveSignedIn] = useState(false);
 
   useEffect(() => {
     let active = true;
-    const timeout = window.setTimeout(() => {
+    void (async () => {
       try {
+        const { mode } = await apiRequest<{ mode: "demo" | "live" }>(
+          "/api/backend-mode",
+          { cache: "no-store" }
+        );
+        if (!active) return;
+        if (mode === "live") {
+          setLiveBackend(true);
+          const supabase = getSupabaseBrowserClient();
+          const { data, error: sessionError } = await supabase.auth.getSession();
+          if (sessionError) throw sessionError;
+          if (!data.session) {
+            setNotice("Sign in to view and manage your live account.");
+            return;
+          }
+          const authorization = {
+            Authorization: `Bearer ${data.session.access_token}`,
+          };
+          const [profileResult, ordersResult] = await Promise.all([
+            apiRequest<{
+              profile: { name: string; email: string | null };
+            }>("/api/customer/profile", { headers: authorization }),
+            apiRequest<{
+              orders: Array<{
+                id: string;
+                orderNumber: string;
+                status: string;
+                paymentStatus: string;
+                paymentMethod: string;
+                total: number;
+                createdAt: string;
+              }>;
+            }>("/api/customer/orders?page=1&pageSize=50", {
+              headers: authorization,
+            }),
+          ]);
+          if (active) {
+            setCustomer({
+              name: profileResult.profile.name,
+              email: profileResult.profile.email ?? data.session.user.email ?? "",
+            });
+            setOrders(
+              ordersResult.orders.map((order) => ({
+                id: order.id,
+                orderNumber: order.orderNumber,
+                customerName: profileResult.profile.name,
+                customerEmail:
+                  profileResult.profile.email ?? data.session.user.email ?? "",
+                total: order.total,
+                paymentMethod: order.paymentMethod,
+                paymentStatus: order.paymentStatus,
+                status: order.status,
+                createdAt: order.createdAt,
+              }))
+            );
+            setLiveSignedIn(true);
+          }
+          return;
+        }
+
         const savedCustomer = window.localStorage.getItem(CUSTOMER_KEY);
         if (savedCustomer) {
           const parsed: unknown = JSON.parse(savedCustomer);
@@ -105,18 +168,24 @@ export function FrontendDemoAccount() {
         }
       } catch (error) {
         console.error("Could not load account information:", error);
+        if (active) {
+          setNotice(
+            error instanceof Error
+              ? error.message
+              : "Account information could not be loaded."
+          );
+        }
       } finally {
         if (active) setLoaded(true);
       }
-    }, 0);
+    })();
 
     return () => {
       active = false;
-      window.clearTimeout(timeout);
     };
   }, []);
 
-  const handleProfileSave = (event: FormEvent<HTMLFormElement>) => {
+  const handleProfileSave = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const data = new FormData(event.currentTarget);
     const profile = {
@@ -125,6 +194,31 @@ export function FrontendDemoAccount() {
     };
 
     try {
+      if (liveBackend) {
+        if (!liveSignedIn) {
+          setNotice("Sign in before saving your live profile.");
+          return;
+        }
+        const session = await getSupabaseBrowserClient().auth.getSession();
+        if (session.error || !session.data.session) {
+          throw session.error ?? new Error("Your session expired. Sign in again.");
+        }
+        const { profile: savedProfile } = await apiRequest<{
+          profile: { name: string; email: string | null };
+        }>("/api/customer/profile", {
+          method: "PATCH",
+          headers: {
+            Authorization: `Bearer ${session.data.session.access_token}`,
+          },
+          body: JSON.stringify({ name: profile.name }),
+        });
+        setCustomer({
+          name: savedProfile.name,
+          email: savedProfile.email ?? profile.email,
+        });
+        setNotice("Your profile has been updated.");
+        return;
+      }
       window.localStorage.setItem(CUSTOMER_KEY, JSON.stringify(profile));
       setCustomer(profile);
       setNotice("Your profile has been updated.");
@@ -222,7 +316,15 @@ export function FrontendDemoAccount() {
         )}
 
         {section === "orders" && (
-          customerOrders.length > 0 ? (
+          liveBackend && !liveSignedIn ? (
+            <EmptyState
+              icon={<Package size={21} />}
+              title="Sign in to view your orders"
+              description="Your live order history is available after you sign in."
+              href="/login"
+              linkLabel="Sign in"
+            />
+          ) : customerOrders.length > 0 ? (
             <div className="space-y-2">
               {customerOrders.map((order) => (
                 <Link
@@ -280,6 +382,7 @@ export function FrontendDemoAccount() {
                 required
                 autoComplete="email"
                 value={customer.email}
+                readOnly={liveBackend}
                 onChange={(event) =>
                   setCustomer((current) => ({
                     ...current,
