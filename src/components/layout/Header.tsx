@@ -28,7 +28,6 @@ type HeaderProps = {
   brand: StorefrontContent["brand"] | null;
   navigation: StorefrontContent["navigation"] | null;
   searchPlaceholder: string;
-  hasCustomerSession: boolean;
 };
 
 export function Header({
@@ -37,7 +36,6 @@ export function Header({
   brand,
   navigation,
   searchPlaceholder,
-  hasCustomerSession,
 }: HeaderProps) {
   const [mobileMenuOpen, setMobileMenuOpen] =
     useState(false);

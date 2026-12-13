@@ -51,6 +51,13 @@ const hash = pbkdf2Sync(password, salt, iterations, 32, "sha256");
 const sessionSecret = randomBytes(32).toString("base64url");
 const digest = createHash("sha256").update(sessionSecret).digest("hex").slice(0, 12);
 
-stdout.write(`ADMIN_PASSWORD_HASH=pbkdf2-sha256$${iterations}$${salt.toString("base64url")}$${hash.toString("base64url")}\n`);
+const encodedHash = Buffer.from(
+  JSON.stringify({
+    iterations,
+    salt: salt.toString("base64url"),
+    hash: hash.toString("base64url"),
+  })
+).toString("base64url");
+stdout.write(`ADMIN_PASSWORD_HASH=pbkdf2-sha256-base64:${encodedHash}\n`);
 stdout.write(`ADMIN_SESSION_SECRET=${sessionSecret}\n`);
 stdout.write(`Session secret fingerprint (keep with your deployment notes): ${digest}\n`);

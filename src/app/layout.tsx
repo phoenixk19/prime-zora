@@ -81,7 +81,6 @@ export default async function RootLayout({
                   brand={content?.brand ?? null}
                   navigation={content?.navigation ?? null}
                   searchPlaceholder={content?.search.inputPlaceholder ?? ""}
-                  hasCustomerSession={false}
                   categories={categories.map(({ id, name, slug }) => ({
                     id,
                     name,

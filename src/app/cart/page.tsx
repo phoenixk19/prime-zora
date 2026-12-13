@@ -14,7 +14,6 @@ import {
   Plus,
   ShieldCheck,
   ShoppingBag,
-  ShoppingCart,
   Trash2,
   Truck,
 } from "lucide-react";

@@ -46,6 +46,60 @@ export function verifyAdminPassword(password: string): boolean {
     );
   }
 
+  if (storedHash.startsWith("pbkdf2-sha256-base64:")) {
+    let record: unknown;
+    try {
+      record = JSON.parse(
+        Buffer.from(storedHash.slice("pbkdf2-sha256-base64:".length), "base64url").toString("utf8")
+      );
+    } catch {
+      throw new ApiError(
+        503,
+        "Admin password hash configuration is invalid.",
+        "ADMIN_AUTH_CONFIGURATION_INVALID"
+      );
+    }
+
+    if (
+      typeof record !== "object" ||
+      record === null ||
+      !("iterations" in record) ||
+      typeof record.iterations !== "number" ||
+      !("salt" in record) ||
+      typeof record.salt !== "string" ||
+      !("hash" in record) ||
+      typeof record.hash !== "string"
+    ) {
+      throw new ApiError(
+        503,
+        "Admin password hash configuration is invalid.",
+        "ADMIN_AUTH_CONFIGURATION_INVALID"
+      );
+    }
+
+    const iterations = record.iterations;
+    const salt = decodeBase64Url(record.salt);
+    const expectedHash = decodeBase64Url(record.hash);
+    if (
+      !Number.isInteger(iterations) ||
+      iterations < 100_000 ||
+      iterations > 1_000_000 ||
+      !salt ||
+      salt.length < 16 ||
+      !expectedHash ||
+      expectedHash.length !== 32
+    ) {
+      throw new ApiError(
+        503,
+        "Admin password hash configuration is invalid.",
+        "ADMIN_AUTH_CONFIGURATION_INVALID"
+      );
+    }
+
+    const actualHash = pbkdf2Sync(password, salt, iterations, 32, "sha256");
+    return timingSafeEqual(actualHash, expectedHash);
+  }
+
   const [algorithm, iterationsText, saltText, hashText, extra] =
     storedHash.split("$");
   const iterations = Number(iterationsText);
