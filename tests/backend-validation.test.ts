@@ -10,6 +10,7 @@ import {
 } from "@/lib/whatsapp-order";
 import { serializeOrderPaymentMethod } from "@/lib/order-payment-method";
 import { isRateLimitExceeded } from "@/lib/rate-limit";
+import { buildContentSecurityPolicy } from "@/lib/security-headers";
 
 const productInput = {
   name: "Test Product",
@@ -128,4 +129,9 @@ test("in-process rate limiting rejects requests at the policy limit", () => {
   assert.equal(isRateLimitExceeded([now - 10_000, now - 5_000], now, 3, 60_000), false);
   assert.equal(isRateLimitExceeded([now - 10_000, now - 5_000, now], now, 3, 60_000), true);
   assert.equal(isRateLimitExceeded([now - 120_000], now, 3, 60_000), false);
+});
+
+test("browser CSP permits Supabase authentication connections", () => {
+  const policy = buildContentSecurityPolicy(false);
+  assert.match(policy, /connect-src 'self' https:\/\/\*\.supabase\.co wss:\/\/\*\.supabase\.co/);
 });

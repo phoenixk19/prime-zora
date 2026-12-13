@@ -51,9 +51,10 @@ Checkout does not ask for or collect payment. Customers submit the order first,
 then confirm details with the store through WhatsApp.
 
 After setting production variables, set `PRIMEZORA_BACKEND_MODE=live` (or omit
-it in production), run the database migration, and deploy. The live catalog is
-initially empty; sign in at `/admin` and add categories/products after the
-migration. No demo orders or customer records are seeded into a live database.
+it in production), run the database migration, and deploy. A live database
+starts empty unless the existing catalog is seeded with
+`npm run db:seed:catalog`. Sign in at `/admin` to manage categories and
+products. No demo orders or customer records are seeded into a live database.
 
 ## Database commands
 

@@ -5,14 +5,12 @@ import Link from "next/link";
 import { useMemo, useState } from "react";
 import {
   ArrowRight,
-  ArrowUpRight,
   Check,
   Heart,
   Loader2,
   Search,
   ShieldCheck,
   ShoppingBag,
-  ShoppingCart,
   Trash2,
   X,
 } from "lucide-react";

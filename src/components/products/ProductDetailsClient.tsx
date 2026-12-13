@@ -12,7 +12,6 @@ import {
   Plus,
   RotateCcw,
   ShieldCheck,
-  ShoppingCart,
   Star,
   Truck,
 } from "lucide-react";
