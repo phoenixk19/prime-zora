@@ -9,6 +9,7 @@ import {
   getWhatsAppOrderUrl,
 } from "@/lib/whatsapp-order";
 import { serializeOrderPaymentMethod } from "@/lib/order-payment-method";
+import { isRateLimitExceeded } from "@/lib/rate-limit";
 
 const productInput = {
   name: "Test Product",
@@ -120,4 +121,11 @@ test("WhatsApp order message includes order summary and uses the business number
   assert.match(url.searchParams.get("text") ?? "", /Total: LKR 25,000/);
   assert.match(url.searchParams.get("text") ?? "", /Address: 1 Main Street/);
   assert.doesNotMatch(url.searchParams.get("text") ?? "", /Payment:/);
+});
+
+test("in-process rate limiting rejects requests at the policy limit", () => {
+  const now = 1_000_000;
+  assert.equal(isRateLimitExceeded([now - 10_000, now - 5_000], now, 3, 60_000), false);
+  assert.equal(isRateLimitExceeded([now - 10_000, now - 5_000, now], now, 3, 60_000), true);
+  assert.equal(isRateLimitExceeded([now - 120_000], now, 3, 60_000), false);
 });

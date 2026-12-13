@@ -27,7 +27,7 @@ access; application data is accessed through server API routes.
 
 The Prisma CLI loads `.env` and `.env.local`. Do not point local development at
 the production database. Demo mode requires no database, admin credentials,
-Supabase project, or Upstash account.
+or Supabase project.
 
 ## Configure a live backend
 
@@ -46,9 +46,6 @@ Create a Supabase project and configure these variables in the local ignored
   single-admin credentials. Run `npm run admin:setup` in a private interactive
   terminal to generate the password hash and session secret; configure the
   email separately. Do not paste secrets into chat or commit them.
-- `UPSTASH_REDIS_REST_URL` and `UPSTASH_REDIS_REST_TOKEN`: shared production
-  rate limiting. Protected production APIs fail closed without a working shared
-  limiter.
 
 Checkout does not ask for or collect payment. Customers submit the order first,
 then confirm details with the store through WhatsApp.
@@ -105,7 +102,7 @@ npm test
 npm run build
 ```
 
-Live integration checks require private Supabase and Upstash configuration.
+Live integration checks require private Supabase configuration.
 Free service tiers have quotas, storage limits, and possible inactivity
 pauses; confirm current provider terms and Vercel's commercial-use terms before
 launch. “Free tier” does not guarantee uninterrupted or unlimited service.
